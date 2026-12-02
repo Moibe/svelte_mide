@@ -299,7 +299,10 @@
 
   let vectorizacionContextos = $state([]);
   let cargandoVectorizacionContextos = $state(false);
-  
+  // true cuando el listado de bases ya llegó bien del API (false mientras carga o si falló):
+  // distingue "no hay bases" de "todavía no sé".
+  let vectorizacionContextosListo = $state(false);
+
   // Modelos de Embedding
   let modelosEmbedding = $state([]);
   let cargandoModelosEmbedding = $state(false);
@@ -733,6 +736,7 @@
       cargarModelosEmbedding();
     }
     vectorizacionContextos = [];
+    vectorizacionContextosListo = false;
     errorVectorizacionContextos = '';
     try {
       const controller = new AbortController();
@@ -744,9 +748,10 @@
       const mapa = data['Contextos existentes para este chatbot'] ?? {};
       vectorizacionContextos = Object.entries(mapa).map(([nombre, info]) => ({
         nombre,
-        info: typeof info === 'object' ? info : {},
+        info: typeof info === 'object' && info !== null ? info : {},
         timestamp: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })
       }));
+      vectorizacionContextosListo = true;
       console.log('%c📂 Contextos Admin cargados:', 'color:#0077ff;font-weight:bold', $state.snapshot(vectorizacionContextos));
 
       // Cargar conteos de docs en paralelo (no bloquea)
@@ -766,6 +771,8 @@
     }
   }
 
+  // Crea una base de conocimiento vacía (Administración › Bases › Crear). Solo crea la base:
+  // no toca al chatbot, que se crea aparte y elige una base que ya exista.
   async function crearContexto() {
     if (!nombreContextoGenerado || !nuevoContextoEmbedding.trim()) {
       mensajeCrearContexto = '❌ Selecciona un modelo de embedding';
@@ -774,15 +781,17 @@
 
     const chunkSizeNum = parseInt(nuevoContextoChunkSize, 10);
     if (isNaN(chunkSizeNum) || chunkSizeNum < 1) {
-      mensajeCrearContexto = '❌ Chunk size debe ser un número válido mayor a 0';
+      mensajeCrearContexto = '❌ La medida del embedding debe ser un número válido mayor a 0';
       return;
     }
 
     cargandoCrearContexto = true;
     mensajeCrearContexto = '';
+    // El nombre generado cambia en cuanto se recarga el listado; este es el que se pide crear.
+    const nombreCreado = nombreContextoGenerado;
 
     try {
-      const nombre = encodeURIComponent(nombreContextoGenerado);
+      const nombre = encodeURIComponent(nombreCreado);
       const modelo = encodeURIComponent(nuevoContextoEmbedding.trim());
       const chunk = encodeURIComponent(chunkSizeNum);
       const url = `${apiUrl.base}/crearContexto?nombre_contexto=${nombre}&embedding_model=${modelo}&chunk_size=${chunk}`;
@@ -824,25 +833,117 @@
       console.log('Respuesta   :', data);
       console.groupEnd();
 
-      mensajeCrearContexto = `✅ ${data.Mensaje ?? `Base de Conocimiento "${nuevoContextoNombre}" creada exitosamente`}`;
-      nuevoContextoNombre = '';
-      nuevoContextoEmbedding = '';
-      nuevoContextoChunkSize = '1500';
+      // El API contesta 200 también cuando falla ({ error }) y cuando la base ya existía
+      // ({ Mensaje: "… ya existe." }), así que el status no basta para saber si se creó.
+      if (data?.error) throw new Error(data.error);
+      if (typeof data?.Mensaje === 'string' && data.Mensaje.includes('ya existe')) {
+        throw new Error(`La base "${nombreCreado}" ya existe. Recarga el listado e intenta de nuevo.`);
+      }
 
-      // Recarga la lista después de 1 segundo
-      setTimeout(() => {
-        cargarContextosVectorizacion();
-      }, 1000);
+      mensajeCrearContexto = `✅ Base "${nombreCreado}" creada. Ya puedes elegirla al crear un chatbot.`;
+      nuevoContextoNombre = '';
+
+      // El formulario conserva el embedding y la medida. Se recarga el listado antes de soltar
+      // el botón, para que el "Nombre que se generará" ya sea el del siguiente número.
+      await cargarContextosVectorizacion();
 
     } catch (err) {
       console.error('%c❌ Error al crear contexto', 'color:red;font-weight:bold', err);
-      mensajeCrearContexto = `❌ Error: ${err.message}`;
+      mensajeCrearContexto = `❌ ${err.message}`;
     } finally {
       cargandoCrearContexto = false;
     }
   }
 
+  // Deja al chatbot del ambiente con esta base, más el modelo LLM y el historial elegidos, y
+  // pone la misma base en el Admin: el widget de documentos administra la base del chatbot.
+  // Lanza Error si alguno de los dos POST falla.
+  async function asignarBaseAlChatbot(nombreContexto) {
+    const snap = { contexto: nombreContexto, modelo: lightbotModelo, historial: lightbotHistorial };
+
+    console.groupCollapsed('%c✨ Asignar al Chatbot', 'color:#a855f7;font-weight:bold');
+    console.log('URL:', `${apiUrl.real}/configLightbot`);
+    console.log('Body:', snap);
+    console.groupEnd();
+
+    const resCfg = await fetch(`${apiUrl.base}/configLightbot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(snap),
+    });
+    if (!resCfg.ok) {
+      throw new Error(`No se pudo asignar al Chatbot: HTTP ${resCfg.status}`);
+    }
+    // El chatbot ya quedó guardado aunque falle el paso del Admin: se refleja desde ahora.
+    lightbotGuardado = snap;
+    lightbotContexto = nombreContexto;
+
+    const snapAdmin = { contexto: nombreContexto };
+
+    console.groupCollapsed('%c✨ Asignar al Admin', 'color:#a855f7;font-weight:bold');
+    console.log('URL:', `${apiUrl.real}/configContextlight`);
+    console.log('Body:', snapAdmin);
+    console.groupEnd();
+
+    const resAdmin = await fetch(`${apiUrl.base}/configContextlight`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(snapAdmin),
+    });
+    if (!resAdmin.ok) {
+      throw new Error(`Asignado al Chatbot pero no se pudo asignar al Admin: HTTP ${resAdmin.status}`);
+    }
+    contextlightGuardado = snapAdmin;
+    contextlightContexto = nombreContexto;
+  }
+
+  // ─── Chatbot: se crea aparte de la base (Administración › Chatbot › Crear) ──
+  // El formulario edita lightbotContexto / lightbotModelo / lightbotHistorial.
+  let crearChatbotAbierto = $state(false);
+  let chatbotCargando = $state(false);
+  let chatbotMensaje = $state('');
+  let chatbotError = $state('');
+
+  // Base elegida en el formulario, con los datos que da el listado (null si no existe).
+  const chatbotBaseElegida = $derived(vectorizacionContextos.find(c => c.nombre === lightbotContexto) ?? null);
+
+  // El chatbot guardado apunta a una base que ya no está en el listado (la borraron).
+  const baseDelChatbotFalta = $derived(
+    !!lightbotGuardado.contexto
+      && vectorizacionContextosListo
+      && !vectorizacionContextos.some(c => c.nombre === lightbotGuardado.contexto)
+  );
+
+  // Crea el chatbot del ambiente con una base que ya existe; no crea bases. El API guarda
+  // un solo chatbot por ambiente, así que reemplaza al que hubiera.
+  async function crearChatbot() {
+    chatbotMensaje = '';
+    chatbotError = '';
+    if (!chatbotBaseElegida) {
+      chatbotError = '❌ Selecciona una base de conocimiento';
+      return;
+    }
+    if (!lightbotModelo) {
+      chatbotError = '❌ Selecciona un modelo LLM';
+      return;
+    }
+
+    chatbotCargando = true;
+    const base = chatbotBaseElegida.nombre;
+    const modelo = lightbotModelo;
+    try {
+      await asignarBaseAlChatbot(base);
+      chatbotMensaje = `✅ Chatbot creado con la base "${base}" y el modelo ${modelo}.`;
+    } catch (err) {
+      console.error('%c❌ Error al crear chatbot', 'color:red;font-weight:bold', err);
+      chatbotError = `❌ ${err.message}`;
+    } finally {
+      chatbotCargando = false;
+    }
+  }
+
   // ─── Receta: crear base + asignar como default del Chatbot en una sola operación ──
+  // Es lo que corre "Carga .config" (los formularios de Crear ya van por separado).
   let recetaCargando = $state(false);
   let recetaMensaje = $state('');
   let recetaError = $state('');
@@ -894,51 +995,20 @@
           } catch (_) {}
           throw new Error(`No se pudo crear la base: ${detail}`);
         }
+        // El API también contesta 200 con { error } cuando no pudo crearla: sin esto la
+        // receta seguiría y dejaría al chatbot apuntando a una base que no existe.
+        const dataCrear = await resCrear.json().catch(() => null);
+        if (dataCrear?.error) {
+          throw new Error(`No se pudo crear la base: ${dataCrear.error}`);
+        }
       } else {
         console.groupCollapsed(`%c♻ Receta — reusando base existente "${nombreContexto}"`, 'color:#16a34a;font-weight:bold');
         console.log('Saltando /crearContexto. Solo se asignará al Chatbot y al Admin.');
         console.groupEnd();
       }
 
-      // Asignar como default del Chatbot
-      const snap = { contexto: nombreContexto, modelo: lightbotModelo, historial: lightbotHistorial };
-
-      console.groupCollapsed('%c✨ Receta — asignar al Chatbot', 'color:#a855f7;font-weight:bold');
-      console.log('URL:', `${apiUrl.real}/configLightbot`);
-      console.log('Body:', snap);
-      console.groupEnd();
-
-      const resCfg = await fetch(`${apiUrl.base}/configLightbot`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(snap),
-      });
-      if (!resCfg.ok) {
-        throw new Error(`No se pudo asignar al Chatbot: HTTP ${resCfg.status}`);
-      }
-
-      // Asignar como default del Admin
-      const snapAdmin = { contexto: nombreContexto };
-
-      console.groupCollapsed('%c✨ Receta — asignar al Admin', 'color:#a855f7;font-weight:bold');
-      console.log('URL:', `${apiUrl.real}/configContextlight`);
-      console.log('Body:', snapAdmin);
-      console.groupEnd();
-
-      const resAdmin = await fetch(`${apiUrl.base}/configContextlight`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(snapAdmin),
-      });
-      if (!resAdmin.ok) {
-        throw new Error(`Asignado al Chatbot pero no se pudo asignar al Admin: HTTP ${resAdmin.status}`);
-      }
-
-      // Refrescar estado local
-      lightbotGuardado = snap;
-      lightbotContexto = nombreContexto;
-      contextlightGuardado = snapAdmin;
-      contextlightContexto = nombreContexto;
+      // Asignar como default del Chatbot y del Admin
+      await asignarBaseAlChatbot(nombreContexto);
       recetaMensaje = reusandoExistente
         ? `♻ Reusando base existente "${nombreContexto}" — documentos preservados. Asignada al Chatbot y al Admin.`
         : `✅ Listo: "${nombreContexto}" creada y asignada al Chatbot y al Admin.`;
@@ -958,22 +1028,33 @@
 
   // Guardar: descarga un archivo JSON con la receta actual del formulario.
   // El archivo se puede cargar después desde Administración › Cargar Receta.
+  // Descarga el .config del chatbot que está en el formulario (Administración › Chatbot › Guardar):
+  // el modelo LLM y el historial, más el embedding y la medida de la base elegida, que es
+  // con lo que "Carga .config" vuelve a armar la base en otro ambiente.
   function guardarReceta() {
-    if (!nuevoContextoEmbedding.trim()) {
-      recetaError = '❌ Selecciona un modelo de embedding';
+    chatbotMensaje = '';
+    chatbotError = '';
+    if (!chatbotBaseElegida) {
+      chatbotError = '❌ Selecciona una base de conocimiento';
       return;
     }
     if (!lightbotModelo) {
-      recetaError = '❌ Selecciona un modelo LLM';
+      chatbotError = '❌ Selecciona un modelo LLM';
+      return;
+    }
+    const { nombre, info } = chatbotBaseElegida;
+    const chunk = parseInt(info.chunk_size, 10);
+    if (!info.embedding_model || isNaN(chunk)) {
+      chatbotError = `❌ El API no informó el embedding de la base "${nombre}", así que no se puede guardar su configuración.`;
       return;
     }
 
     const receta = {
       version: 1,
       tipo: 'mide-receta',
-      nombre: nombreContextoGenerado,
-      embedding_model: nuevoContextoEmbedding.trim(),
-      chunk_size: parseInt(nuevoContextoChunkSize, 10) || 1500,
+      nombre,
+      embedding_model: info.embedding_model,
+      chunk_size: chunk,
       modelo_llm: lightbotModelo,
       historial: lightbotHistorial,
       generado: new Date().toISOString(),
@@ -984,15 +1065,14 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `chatbot-${nombreContextoGenerado}.json`;
+      a.download = `chatbot-${nombre}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      recetaError = '';
-      recetaMensaje = `✅ Configuración descargada: chatbot-${nombreContextoGenerado}.json`;
+      chatbotMensaje = `✅ Configuración descargada: chatbot-${nombre}.json`;
     } catch (err) {
-      recetaError = `❌ No se pudo guardar la configuración: ${err.message}`;
+      chatbotError = `❌ No se pudo guardar la configuración: ${err.message}`;
     }
   }
 
@@ -2243,8 +2323,11 @@
 
         <!-- LightBot -->
         {#if vectorizacionTab === 'lightbotpanel'}
+          <!-- Muestra la configuración guardada (lightbotGuardado), que es la que usa el widget:
+               lightbotContexto/Modelo/Historial son los campos del formulario de Crear chatbot
+               y pueden traer cambios sin guardar. -->
           <div class="lightbot-wrap">
-            {#if !lightbotContexto}
+            {#if !lightbotGuardado.contexto}
               <div class="seccion-header" style="display:flex; align-items:baseline; gap:0.75rem; flex-wrap:wrap; margin-bottom: 0.4rem;">
                 <h3 style="margin:0;"><span class="material-symbols-outlined section-icon-h3">smart_toy</span> Chatbot</h3>
                 <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Administración.</span>
@@ -2261,11 +2344,11 @@
                     <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Administración.</span>
                   </div>
                   <div style="display:flex; align-items:center; gap:0.6rem; padding:0.6rem 1rem; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px; flex-wrap:wrap; font-size:0.85rem; color:rgba(255,255,255,0.75);">
-                    <span><strong>Base:</strong> {lightbotContexto}</span>
+                    <span><strong>Base:</strong> {lightbotGuardado.contexto}</span>
                     <span>·</span>
-                    <span><strong>Modelo:</strong> {lightbotModelo}</span>
+                    <span><strong>Modelo:</strong> {lightbotGuardado.modelo}</span>
                     <span>·</span>
-                    <span><strong>Historial:</strong> {lightbotHistorial}</span>
+                    <span><strong>Historial:</strong> {lightbotGuardado.historial}</span>
                   </div>
                 </div>
 
@@ -2416,7 +2499,8 @@
           </div>
         {/if}
 
-        <!-- Receta (crear base): vive en Administración › Bases, junto al listado (adminTab === 'bases'). -->
+        <!-- Crear base y crear chatbot viven en Administración, cada uno en su pestaña
+             (adminTab === 'bases' y adminTab === 'chatbot'). -->
 
       </div>
       <p class="disclaimer">MIDE · Museo Interactivo de Economía</p>
@@ -2519,6 +2603,13 @@
           </button>
           <button
             class="vectorizacion-subtab-btn"
+            class:active={adminTab === 'chatbot'}
+            onclick={() => { adminTab = 'chatbot'; if (!vectorizacionContextosListo && !cargandoVectorizacionContextos) cargarContextosVectorizacion(); }}
+          >
+            <span class="material-symbols-outlined subtab-icon">smart_toy</span> Chatbot
+          </button>
+          <button
+            class="vectorizacion-subtab-btn"
             class:active={adminTab === 'cargarreceta'}
             onclick={() => { adminTab = 'cargarreceta'; }}
           >
@@ -2534,14 +2625,15 @@
           </button>
         </div>
 
-        <!-- Bases: crear una base nueva (izquierda) + listado de las existentes (derecha) -->
+        <!-- Bases: listado de las existentes (izquierda) + formulario para crear una, que se abre
+             con el botón Crear (derecha). Solo crea la base; el chatbot se crea en su pestaña. -->
         {#if adminTab === 'bases'}
-        <div class="bases-grid" class:con-crear={crearBaseAbierta}>
+        <div class="crear-grid" class:con-crear={crearBaseAbierta}>
           <div class="modelos-wrap">
             <div class="seccion-header">
               <h3><span class="material-symbols-outlined section-icon-h3">folder</span> Bases de Conocimiento</h3>
               <button
-                class="vectorizacion-action-btn bases-crear-btn"
+                class="vectorizacion-action-btn crear-abrir-btn"
                 class:activo={crearBaseAbierta}
                 aria-expanded={crearBaseAbierta}
                 title={crearBaseAbierta ? 'Ocultar el formulario de crear' : 'Crear una base de conocimiento nueva'}
@@ -2623,15 +2715,15 @@
           <div class="lightbot-wrap">
             <div class="seccion-header">
               <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear nueva base de conocimiento</h3>
-              <button class="bases-crear-cerrar" aria-label="Cerrar" title="Cerrar" onclick={() => { crearBaseAbierta = false; }}>
+              <button class="crear-cerrar-btn" aria-label="Cerrar" title="Cerrar" onclick={() => { crearBaseAbierta = false; }}>
                 <span class="material-symbols-outlined">close</span>
               </button>
             </div>
-            <p class="lightbot-desc">Crea una base de conocimiento nueva y la pone como la base activa del chatbot. Reemplaza a la actual.</p>
+            <p class="lightbot-desc">Crea una base de conocimiento vacía. Para usarla, elígela al crear un chatbot en la pestaña <strong>Chatbot</strong>.</p>
 
             <div class="crear-contexto-form" style="margin-top: 1rem; flex-direction: column; align-items: stretch; max-width: 480px;">
               <div class="form-field">
-                <label for="receta-embedding">
+                <label for="crear-base-embedding">
                   Modelo de Embedding
                   {#if cargandoModelosEmbedding}
                     <span style="font-size:0.75rem; color:#888; margin-left:8px;">(Cargando...)</span>
@@ -2639,10 +2731,10 @@
                 </label>
                 {#if modelosEmbedding.length > 0}
                   <select
-                    id="receta-embedding"
+                    id="crear-base-embedding"
                     bind:value={nuevoContextoEmbedding}
                     onchange={() => aplicarChunkSugerido(nuevoContextoEmbedding)}
-                    disabled={recetaCargando}
+                    disabled={cargandoCrearContexto || recetaCargando}
                     class="contexto-input"
                     style="display: block; width: 100%;"
                   >
@@ -2653,24 +2745,24 @@
                   </select>
                 {:else}
                   <input
-                    id="receta-embedding"
+                    id="crear-base-embedding"
                     type="text"
                     placeholder="ej: nomic-embed-text"
                     bind:value={nuevoContextoEmbedding}
-                    disabled={recetaCargando}
+                    disabled={cargandoCrearContexto || recetaCargando}
                     class="contexto-input"
                   />
                 {/if}
               </div>
 
               <div class="form-field">
-                <label for="receta-chunk">Medida Embedding</label>
+                <label for="crear-base-chunk">Medida Embedding</label>
                 <input
-                  id="receta-chunk"
+                  id="crear-base-chunk"
                   type="number"
                   value={nuevoContextoChunkSize}
                   onchange={(e) => nuevoContextoChunkSize = e.target.value}
-                  disabled={recetaCargando}
+                  disabled={cargandoCrearContexto || recetaCargando}
                   class="contexto-input"
                   min="1"
                   style="-moz-appearance: textfield;"
@@ -2678,8 +2770,134 @@
               </div>
 
               <div class="form-field">
-                <label for="receta-llm">Modelo LLM</label>
-                <select id="receta-llm" bind:value={lightbotModelo} disabled={recetaCargando} class="contexto-input" style="display:block; width:100%;">
+                <label for="crear-base-nombre">Nombre que se generará</label>
+                <input
+                  id="crear-base-nombre"
+                  type="text"
+                  value={nombreContextoGenerado}
+                  disabled
+                  class="contexto-input"
+                  style="opacity: 0.65; cursor: default;"
+                />
+              </div>
+
+              <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                <!-- Deshabilitado también mientras carga el listado: el nombre generado sale de ahí. -->
+                <button
+                  onclick={() => crearContexto()}
+                  disabled={cargandoCrearContexto || recetaCargando || cargandoVectorizacionContextos || !nuevoContextoEmbedding.trim()}
+                  class="crear-contexto-btn"
+                  style="background: linear-gradient(135deg,#7c3aed,#a855f7); border-color:#7c3aed; display:inline-flex; align-items:center; gap:0.4rem;"
+                >
+                  {#if cargandoCrearContexto}
+                    <span class="material-symbols-outlined receta-spin" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20;">progress_activity</span>
+                    Creando...
+                  {:else}
+                    <span class="material-symbols-outlined" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 20;">auto_awesome</span>
+                    Crear
+                  {/if}
+                </button>
+              </div>
+            </div>
+
+            {#if mensajeCrearContexto.startsWith('✅')}
+              <p class="mensaje-contexto success" style="margin-top: 0.75rem;">
+                <span class="material-symbols-outlined success-icon">check_circle</span>
+                {mensajeCrearContexto.replace(/^✅\s*/, '')}
+              </p>
+            {:else if mensajeCrearContexto}
+              <p class="crear-error">{mensajeCrearContexto}</p>
+            {/if}
+          </div>
+          {/if}
+        </div>
+        {/if}
+
+        <!-- Chatbot: el chatbot del ambiente (izquierda) + formulario para crearlo, que se abre
+             con el botón Crear (derecha). Se crea aparte de la base: aquí solo se elige una que ya exista. -->
+        {#if adminTab === 'chatbot'}
+        <div class="crear-grid" class:con-crear={crearChatbotAbierto}>
+          <div class="modelos-wrap">
+            <div class="seccion-header">
+              <h3><span class="material-symbols-outlined section-icon-h3">smart_toy</span> Chatbot</h3>
+              <button
+                class="vectorizacion-action-btn crear-abrir-btn"
+                class:activo={crearChatbotAbierto}
+                aria-expanded={crearChatbotAbierto}
+                title={crearChatbotAbierto ? 'Ocultar el formulario de crear' : 'Crear un chatbot nuevo'}
+                onclick={() => { crearChatbotAbierto = !crearChatbotAbierto; }}
+              >
+                <span class="material-symbols-outlined row-icon">add</span> Crear
+              </button>
+              <button onclick={() => { cargarLightbotDefaults(); cargarContextosVectorizacion(); }} class="vectorizacion-action-btn" disabled={lightbotCargando || cargandoVectorizacionContextos} aria-label="Recargar chatbot" title="Recargar chatbot">
+                <span class="material-symbols-outlined row-icon">autorenew</span>
+              </button>
+            </div>
+            <p style="color: rgba(255,255,255,0.7); font-size: 0.9rem; margin: 0.25rem 0 1rem 0; line-height: 1.5;">
+              Chatbot existente en el ambiente <strong>{AMBIENTE_LABEL}</strong>. Hay uno solo por ambiente.
+            </p>
+
+            {#if lightbotCargando}
+              <p style="color: rgba(255,255,255,0.6); font-size: 0.9rem; padding: 1rem 0;">⟳ Cargando chatbot...</p>
+            {:else if lightbotErrorCargar}
+              <p class="crear-error">❌ {lightbotErrorCargar}</p>
+            {:else if !lightbotGuardado.contexto}
+              <p style="color: rgba(255,255,255,0.6); font-size: 0.9rem; padding: 1rem 0;">No hay chatbot creado todavía.</p>
+            {:else}
+              <div class="chatbot-ficha">
+                <span class="chatbot-ficha-etiqueta">Base de conocimiento</span>
+                <span class="chatbot-ficha-valor chatbot-ficha-base">{lightbotGuardado.contexto}</span>
+                <span class="chatbot-ficha-etiqueta">Modelo LLM</span>
+                <span class="chatbot-ficha-valor">{lightbotGuardado.modelo}</span>
+                <span class="chatbot-ficha-etiqueta">Historial</span>
+                <span class="chatbot-ficha-valor">{lightbotGuardado.historial === 0 ? 'Sin historial' : `${lightbotGuardado.historial} turnos`}</span>
+              </div>
+              {#if baseDelChatbotFalta}
+                <p class="chatbot-aviso">
+                  <span class="material-symbols-outlined">warning</span>
+                  La base de este chatbot ya no existe. Crea el chatbot de nuevo con otra base.
+                </p>
+              {/if}
+            {/if}
+          </div>
+          {#if crearChatbotAbierto}
+          <div class="lightbot-wrap">
+            <div class="seccion-header">
+              <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear nuevo chatbot</h3>
+              <button class="crear-cerrar-btn" aria-label="Cerrar" title="Cerrar" onclick={() => { crearChatbotAbierto = false; }}>
+                <span class="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <p class="lightbot-desc">Crea el chatbot de este ambiente con una base de conocimiento que ya exista. Reemplaza al actual.</p>
+
+            <div class="crear-contexto-form" style="margin-top: 1rem; flex-direction: column; align-items: stretch; max-width: 480px;">
+              <div class="form-field">
+                <label for="crear-chatbot-base">
+                  Base de Conocimiento
+                  {#if cargandoVectorizacionContextos}
+                    <span style="font-size:0.75rem; color:#888; margin-left:8px;">(Cargando...)</span>
+                  {/if}
+                </label>
+                <select
+                  id="crear-chatbot-base"
+                  bind:value={lightbotContexto}
+                  disabled={chatbotCargando || recetaCargando}
+                  class="contexto-input"
+                  style="display: block; width: 100%;"
+                >
+                  <option value="">-- Selecciona Base --</option>
+                  {#each vectorizacionContextos as ctx (ctx.nombre)}
+                    <option value={ctx.nombre}>{ctx.nombre}{typeof ctx.info.documentos === 'number' ? ` (${ctx.info.documentos} ${ctx.info.documentos === 1 ? 'doc' : 'docs'})` : ''}</option>
+                  {/each}
+                </select>
+                {#if vectorizacionContextosListo && vectorizacionContextos.length === 0}
+                  <span class="crear-ayuda">No hay bases de conocimiento. Crea una en la pestaña <strong>Bases</strong>.</span>
+                {/if}
+              </div>
+
+              <div class="form-field">
+                <label for="crear-chatbot-llm">Modelo LLM</label>
+                <select id="crear-chatbot-llm" bind:value={lightbotModelo} disabled={chatbotCargando || recetaCargando} class="contexto-input" style="display:block; width:100%;">
                   <optgroup label="Ollama">
                     {#each MODELOS as m}
                       <option value={m}>{m}</option>
@@ -2694,33 +2912,23 @@
               </div>
 
               <div class="form-field">
-                <label for="receta-historial">Historial (Turnos)</label>
-                <select id="receta-historial" bind:value={lightbotHistorial} disabled={recetaCargando} class="contexto-input" style="display:block; width:100%;">
+                <label for="crear-chatbot-historial">Historial (Turnos)</label>
+                <select id="crear-chatbot-historial" bind:value={lightbotHistorial} disabled={chatbotCargando || recetaCargando} class="contexto-input" style="display:block; width:100%;">
                   {#each [0, 1, 2, 3, 5, 10, 15, 20] as n}
                     <option value={n}>{n === 0 ? 'Sin historial' : `${n} turnos`}</option>
                   {/each}
                 </select>
               </div>
 
-              <div class="form-field">
-                <label>Nombre que se generará</label>
-                <input
-                  type="text"
-                  value={nombreContextoGenerado}
-                  disabled
-                  class="contexto-input"
-                  style="opacity: 0.65; cursor: default;"
-                />
-              </div>
-
               <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
                 <button
-                  onclick={() => ejecutarReceta()}
-                  disabled={recetaCargando || !nuevoContextoEmbedding.trim() || !lightbotModelo}
+                  onclick={() => crearChatbot()}
+                  disabled={chatbotCargando || recetaCargando || !chatbotBaseElegida || !lightbotModelo}
                   class="crear-contexto-btn"
+                  title="Crea el chatbot con esta configuración"
                   style="background: linear-gradient(135deg,#7c3aed,#a855f7); border-color:#7c3aed; display:inline-flex; align-items:center; gap:0.4rem;"
                 >
-                  {#if recetaCargando}
+                  {#if chatbotCargando}
                     <span class="material-symbols-outlined receta-spin" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20;">progress_activity</span>
                     Creando...
                   {:else}
@@ -2730,9 +2938,10 @@
                 </button>
 
                 <button
-                  onclick={guardarReceta}
-                  disabled={recetaCargando || !lightbotModelo}
+                  onclick={() => guardarReceta()}
+                  disabled={chatbotCargando || recetaCargando || !chatbotBaseElegida || !lightbotModelo}
                   class="crear-contexto-btn"
+                  title="Descarga esta configuración como archivo .config"
                   style="background:#198754; border-color:#198754; display:inline-flex; align-items:center; gap:0.4rem;"
                 >
                   <span class="material-symbols-outlined" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20;">save</span>
@@ -2741,18 +2950,14 @@
               </div>
             </div>
 
-            {#if recetaMensaje}
+            {#if chatbotMensaje}
               <p class="mensaje-contexto success" style="margin-top: 0.75rem;">
-                {#if recetaMensaje.startsWith('✅')}
-                  <span class="material-symbols-outlined success-icon">check_circle</span>
-                  {recetaMensaje.replace(/^✅\s*/, '')}
-                {:else}
-                  {recetaMensaje}
-                {/if}
+                <span class="material-symbols-outlined success-icon">check_circle</span>
+                {chatbotMensaje.replace(/^✅\s*/, '')}
               </p>
             {/if}
-            {#if recetaError}
-              <p style="color: #fff; font-size: 0.85rem; padding: 0.6rem 0.9rem; background: rgba(200,40,40,0.9); border-radius: 6px; margin-top: 0.75rem; font-weight: 500;">{recetaError}</p>
+            {#if chatbotError}
+              <p class="crear-error">{chatbotError}</p>
             {/if}
           </div>
           {/if}
@@ -2888,7 +3093,7 @@
             </button>
           </div>
           <p style="color: rgba(255,255,255,0.7); font-size: 0.9rem; margin: 0.25rem 0 1rem 0; line-height: 1.5;">
-            Configuración activa en este ambiente para los embebidos. Se actualiza automáticamente al cargar una configuración desde <strong>.config</strong>.
+            Configuración activa en este ambiente para los embebidos. Se actualiza al crear un chatbot o al cargar una configuración desde <strong>.config</strong>.
           </p>
 
           <!-- Card: Chatbot -->
@@ -2909,7 +3114,7 @@
                 <span>{lightbotGuardado.historial === 0 ? 'Sin historial' : `${lightbotGuardado.historial} turnos`}</span>
               </div>
             {:else}
-              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — carga una configuración desde <strong>.config</strong>.</p>
+              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — crea un chatbot o carga una configuración desde <strong>.config</strong>.</p>
             {/if}
           </div>
 
@@ -2927,7 +3132,7 @@
                 <span style="font-weight: 600;">{contextlightGuardado.contexto}</span>
               </div>
             {:else}
-              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — carga una configuración desde <strong>.config</strong>.</p>
+              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — crea un chatbot o carga una configuración desde <strong>.config</strong>.</p>
             {/if}
           </div>
 
@@ -5188,51 +5393,51 @@
     align-items: center;
   }
 
-  /* Administración › Bases: el listado ocupa todo el ancho. Al picar "Crear" se abre
-     el formulario a la derecha y el listado se encoge. En pantallas angostas se
+  /* Administración › Bases y › Chatbot: lo existente ocupa todo el ancho. Al picar "Crear"
+     se abre el formulario a la derecha y lo existente se encoge. En pantallas angostas se
      apilan, con el formulario arriba para que quede a la vista al abrirlo. */
-  .bases-grid {
+  .crear-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 1.5rem;
     align-items: start;
     margin-bottom: 2rem;
   }
-  .bases-grid.con-crear {
+  .crear-grid.con-crear {
     grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
   }
-  .bases-grid > .lightbot-wrap,
-  .bases-grid > .modelos-wrap {
+  .crear-grid > .lightbot-wrap,
+  .crear-grid > .modelos-wrap {
     margin-bottom: 0;
   }
-  .bases-grid > .lightbot-wrap {
+  .crear-grid > .lightbot-wrap {
     animation: slideUp 0.25s ease;
   }
   /* Misma altura de encabezado en las dos tarjetas, para que los títulos queden alineados. */
-  .bases-grid .seccion-header {
+  .crear-grid .seccion-header {
     min-height: 2.25rem;
   }
   @media (max-width: 960px) {
-    .bases-grid.con-crear {
+    .crear-grid.con-crear {
       grid-template-columns: minmax(0, 1fr);
     }
-    .bases-grid > .lightbot-wrap {
+    .crear-grid > .lightbot-wrap {
       order: -1;
     }
   }
 
   /* Botón "Crear" del encabezado del listado: resaltado mientras el formulario está abierto. */
-  .bases-crear-btn {
+  .crear-abrir-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
   }
-  .bases-crear-btn.activo {
+  .crear-abrir-btn.activo {
     background: rgba(0, 200, 255, 0.3);
     border-color: rgba(0, 200, 255, 0.6);
   }
   /* Tache para cerrar el formulario de crear. */
-  .bases-crear-cerrar {
+  .crear-cerrar-btn {
     margin-left: auto;
     display: inline-flex;
     align-items: center;
@@ -5247,12 +5452,61 @@
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease;
   }
-  .bases-crear-cerrar:hover {
+  .crear-cerrar-btn:hover {
     background: rgba(255, 255, 255, 0.15);
     color: #fff;
   }
-  .bases-crear-cerrar .material-symbols-outlined {
+  .crear-cerrar-btn .material-symbols-outlined {
     font-size: 20px;
+  }
+  /* Mensaje de error y texto de ayuda de los formularios de crear. */
+  .crear-error {
+    margin: 0.75rem 0 0;
+    padding: 0.6rem 0.9rem;
+    border-radius: 6px;
+    background: rgba(200, 40, 40, 0.9);
+    color: #fff;
+    font-size: 0.85rem;
+    font-weight: 500;
+  }
+  .crear-ayuda {
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.65);
+  }
+
+  /* Administración › Chatbot: ficha del chatbot del ambiente (base, modelo e historial). */
+  .chatbot-ficha {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.5rem 1.25rem;
+    padding: 0.9rem 1rem;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    font-size: 0.9rem;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .chatbot-ficha-etiqueta {
+    color: rgba(255, 255, 255, 0.6);
+  }
+  .chatbot-ficha-valor {
+    overflow-wrap: anywhere;
+  }
+  .chatbot-ficha-base {
+    font-weight: 600;
+  }
+  .chatbot-aviso {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.75rem 0 0;
+    font-size: 0.85rem;
+    color: #fbbf24;
+  }
+  .chatbot-aviso .material-symbols-outlined {
+    font-size: 18px;
+    flex-shrink: 0;
   }
 
   /* La pastilla de docs como botón: abre el modal con los documentos de la base. */
