@@ -2448,6 +2448,13 @@
           </button>
           <button
             class="vectorizacion-subtab-btn"
+            class:active={adminTab === 'bases'}
+            onclick={() => { adminTab = 'bases'; cargarContextosVectorizacion(); }}
+          >
+            <span class="material-symbols-outlined subtab-icon">folder</span> Bases
+          </button>
+          <button
+            class="vectorizacion-subtab-btn"
             class:active={adminTab === 'cargarreceta'}
             onclick={() => { adminTab = 'cargarreceta'; }}
           >
@@ -2459,13 +2466,6 @@
             onclick={() => { adminTab = 'defaultcontext'; if (contextos.length === 0) cargarContextos(); }}
           >
             <span class="material-symbols-outlined subtab-icon">star</span> DefaultContext
-          </button>
-          <button
-            class="vectorizacion-subtab-btn"
-            class:active={adminTab === 'bases'}
-            onclick={() => { adminTab = 'bases'; cargarContextosVectorizacion(); }}
-          >
-            <span class="material-symbols-outlined subtab-icon">folder</span> Bases
           </button>
           <button
             class="vectorizacion-subtab-btn"
@@ -2483,7 +2483,7 @@
             <div class="seccion-header">
               <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear</h3>
             </div>
-            <p class="lightbot-desc">Crea una nueva Base de Conocimiento y asígnala automáticamente al Chatbot embebible.</p>
+            <p class="lightbot-desc">Crea una base de conocimiento nueva y la pone como la base activa del chatbot. Reemplaza a la actual.</p>
 
             <div class="crear-contexto-form" style="margin-top: 1rem; flex-direction: column; align-items: stretch; max-width: 480px;">
               <div class="form-field">
