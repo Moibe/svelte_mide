@@ -2571,7 +2571,7 @@
 
               <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
                 <button
-                  onclick={ejecutarReceta}
+                  onclick={() => ejecutarReceta()}
                   disabled={recetaCargando || !nuevoContextoEmbedding.trim() || !lightbotModelo}
                   class="crear-contexto-btn"
                   style="background: linear-gradient(135deg,#7c3aed,#a855f7); border-color:#7c3aed; display:inline-flex; align-items:center; gap:0.4rem;"
