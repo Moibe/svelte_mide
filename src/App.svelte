@@ -2485,7 +2485,7 @@
         {#if adminTab === 'receta'}
           <div class="lightbot-wrap">
             <div class="seccion-header">
-              <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear</h3>
+              <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear nueva base de conocimiento</h3>
             </div>
             <p class="lightbot-desc">Crea una base de conocimiento nueva y la pone como la base activa del chatbot. Reemplaza a la actual.</p>
 
