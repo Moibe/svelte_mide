@@ -694,6 +694,17 @@
 
   // Conteo de documentos por base — { nombreBase: número | 'cargando' | 'error' }
   let vectorizacionDocCounts = $state({});
+  // Nombres de los documentos por base — { nombreBase: string[] }. Se llena con la
+  // misma respuesta que da el conteo, para listar sin pedirle nada más a la API.
+  let vectorizacionDocLists = $state({});
+  // Base cuya lista de documentos está desplegada en Administración › Bases (una a la vez).
+  let baseDocsAbierta = $state(null);
+
+  // Abre el documento original en una pestaña nueva (igual que el widget de Gestión).
+  function verDocumentoDeBase(nombreBase, nombreDoc) {
+    const url = `${apiUrl.base}/verDocumento?contexto=${encodeURIComponent(nombreBase)}&filename=${encodeURIComponent(nombreDoc)}`;
+    window.open(url, '_blank', 'noopener');
+  }
 
   async function cargarConteoDocumentos(nombreBase) {
     vectorizacionDocCounts[nombreBase] = 'cargando';
@@ -705,6 +716,7 @@
       }
       const data = await res.json();
       const docs = Array.isArray(data.documentos) ? data.documentos : [];
+      vectorizacionDocLists[nombreBase] = docs;
       vectorizacionDocCounts[nombreBase] = docs.length;
     } catch {
       vectorizacionDocCounts[nombreBase] = 'error';
@@ -736,6 +748,7 @@
 
       // Cargar conteos de docs en paralelo (no bloquea)
       vectorizacionDocCounts = {};
+      vectorizacionDocLists = {};
       vectorizacionContextos.forEach(c => cargarConteoDocumentos(c.nombre));
     } catch (err) {
       if (err.name === 'AbortError') {
@@ -2824,16 +2837,30 @@
                     {/if}
                     {ctx.nombre}
                   </span>
-                  <span class="base-doc-count" title="Documentos en esta base">
-                    {#if vectorizacionDocCounts[ctx.nombre] === 'cargando' || vectorizacionDocCounts[ctx.nombre] === undefined}
-                      <span class="material-symbols-outlined receta-spin" style="font-size:14px; vertical-align:middle;">progress_activity</span>
-                    {:else if vectorizacionDocCounts[ctx.nombre] === 'error'}
-                      <span style="color:#fca5a5;">— docs ?</span>
-                    {:else}
+                  {#if typeof vectorizacionDocCounts[ctx.nombre] === 'number' && vectorizacionDocCounts[ctx.nombre] > 0}
+                    <button
+                      class="base-doc-count base-doc-count-btn"
+                      class:abierta={baseDocsAbierta === ctx.nombre}
+                      title={baseDocsAbierta === ctx.nombre ? 'Ocultar documentos' : 'Ver documentos de esta base'}
+                      aria-expanded={baseDocsAbierta === ctx.nombre}
+                      onclick={() => { baseDocsAbierta = baseDocsAbierta === ctx.nombre ? null : ctx.nombre; }}
+                    >
                       <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
                       {vectorizacionDocCounts[ctx.nombre]} {vectorizacionDocCounts[ctx.nombre] === 1 ? 'doc' : 'docs'}
-                    {/if}
-                  </span>
+                      <span class="material-symbols-outlined" style="font-size:16px; vertical-align:middle; margin-left:2px;">{baseDocsAbierta === ctx.nombre ? 'expand_less' : 'expand_more'}</span>
+                    </button>
+                  {:else}
+                    <span class="base-doc-count" title="Documentos en esta base">
+                      {#if vectorizacionDocCounts[ctx.nombre] === 'cargando' || vectorizacionDocCounts[ctx.nombre] === undefined}
+                        <span class="material-symbols-outlined receta-spin" style="font-size:14px; vertical-align:middle;">progress_activity</span>
+                      {:else if vectorizacionDocCounts[ctx.nombre] === 'error'}
+                        <span style="color:#fca5a5;">— docs ?</span>
+                      {:else}
+                        <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
+                        {vectorizacionDocCounts[ctx.nombre]} docs
+                      {/if}
+                    </span>
+                  {/if}
                   <button
                     class="contexto-borrar-btn"
                     title="Borrar base de conocimiento"
@@ -2843,6 +2870,21 @@
                     <span class="material-symbols-outlined row-icon">delete</span>
                   </button>
                 </div>
+                {#if baseDocsAbierta === ctx.nombre && (vectorizacionDocLists[ctx.nombre]?.length ?? 0) > 0}
+                  <div class="base-docs-list">
+                    {#each vectorizacionDocLists[ctx.nombre] as doc (doc)}
+                      <button
+                        class="base-doc-item"
+                        title="Abrir documento en una pestaña nueva"
+                        onclick={() => verDocumentoDeBase(ctx.nombre, doc)}
+                      >
+                        <span class="material-symbols-outlined base-doc-item-icon">description</span>
+                        <span class="base-doc-item-nombre">{doc}</span>
+                        <span class="material-symbols-outlined base-doc-item-icon">visibility</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
               {/each}
             </div>
             {#if mensajeBorrarContexto}
@@ -5109,6 +5151,63 @@
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
+  }
+
+  /* La pastilla de docs como botón: despliega la lista de documentos de la base. */
+  .base-doc-count-btn {
+    border: 1px solid transparent;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+  .base-doc-count-btn:hover,
+  .base-doc-count-btn.abierta {
+    background: rgba(0, 200, 255, 0.18);
+    border-color: rgba(0, 200, 255, 0.55);
+    color: #fff;
+  }
+
+  .base-docs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    flex-shrink: 0;
+    margin: -0.2rem 0 0.15rem 1rem;
+    padding: 0.4rem;
+    background: rgba(0, 0, 0, 0.15);
+    border-radius: 8px;
+    border-left: 2px solid rgba(0, 200, 255, 0.35);
+  }
+  .base-doc-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.4rem 0.55rem;
+    background: none;
+    border: none;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.83rem;
+    color: rgba(255, 255, 255, 0.88);
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  .base-doc-item:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .base-doc-item-nombre {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .base-doc-item-icon {
+    font-size: 17px;
+    flex-shrink: 0;
+    color: rgba(255, 255, 255, 0.65);
   }
 
   .contexto-row.base-default {
