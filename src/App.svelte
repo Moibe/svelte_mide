@@ -2444,7 +2444,7 @@
             class:active={adminTab === 'receta'}
             onclick={() => { adminTab = 'receta'; cargarModelosEmbedding(); cargarContextosVectorizacion(); }}
           >
-            <span class="material-symbols-outlined subtab-icon">restaurant_menu</span> Receta
+            <span class="material-symbols-outlined subtab-icon">add_circle</span> Crear
           </button>
           <button
             class="vectorizacion-subtab-btn"
@@ -2481,7 +2481,7 @@
         {#if adminTab === 'receta'}
           <div class="lightbot-wrap">
             <div class="seccion-header">
-              <h3><span class="material-symbols-outlined section-icon-h3">restaurant_menu</span> Receta</h3>
+              <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear</h3>
             </div>
             <p class="lightbot-desc">Crea una nueva Base de Conocimiento y asígnala automáticamente al Chatbot embebible.</p>
 
