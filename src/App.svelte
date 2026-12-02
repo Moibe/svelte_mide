@@ -921,7 +921,7 @@
       contextlightContexto = nombreContexto;
       recetaMensaje = reusandoExistente
         ? `♻ Reusando base existente "${nombreContexto}" — documentos preservados. Asignada al Chatbot y al Admin.`
-        : `✅ Receta lista: "${nombreContexto}" creada y asignada al Chatbot y al Admin.`;
+        : `✅ Listo: "${nombreContexto}" creada y asignada al Chatbot y al Admin.`;
 
       setTimeout(() => {
         cargarContextosVectorizacion();
@@ -970,9 +970,9 @@
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       recetaError = '';
-      recetaMensaje = `✅ Receta descargada: chatbot-${nombreContextoGenerado}.json`;
+      recetaMensaje = `✅ Configuración descargada: chatbot-${nombreContextoGenerado}.json`;
     } catch (err) {
-      recetaError = `❌ No se pudo guardar la receta: ${err.message}`;
+      recetaError = `❌ No se pudo guardar la configuración: ${err.message}`;
     }
   }
 
@@ -1095,7 +1095,7 @@
     recetaPendiente = null;
     recetaCargadaInfo = null;
     if (!file) {
-      cargarRecetaError = '❌ Selecciona un archivo de receta';
+      cargarRecetaError = '❌ Selecciona un archivo de configuración';
       return;
     }
     const reader = new FileReader();
@@ -1104,7 +1104,7 @@
         const texto = String(e.target?.result ?? '');
         const data = JSON.parse(texto);
         if (data?.tipo !== 'mide-receta') {
-          cargarRecetaError = '❌ El archivo no parece una receta válida (falta tipo "mide-receta").';
+          cargarRecetaError = '❌ El archivo no parece una configuración válida.';
           return;
         }
         // Pre-llenar formulario
@@ -1123,7 +1123,7 @@
           generado: data.generado ?? null,
         };
 
-        cargarRecetaMensaje = `⟳ Receta "${data.nombre ?? 'sin nombre'}" cargada. Verificando modelos...`;
+        cargarRecetaMensaje = `⟳ Configuración "${data.nombre ?? 'sin nombre'}" cargada. Verificando modelos...`;
 
         const advertencias = await validarRecetaModelos(data);
         if (advertencias.length > 0) {
@@ -1134,7 +1134,7 @@
 
         await ejecutarYReflejar();
       } catch (err) {
-        cargarRecetaError = `❌ No se pudo leer la receta: ${err.message}`;
+        cargarRecetaError = `❌ No se pudo leer la configuración: ${err.message}`;
       }
     };
     reader.onerror = () => {
@@ -2224,10 +2224,10 @@
             {#if !lightbotContexto}
               <div class="seccion-header" style="display:flex; align-items:baseline; gap:0.75rem; flex-wrap:wrap; margin-bottom: 0.4rem;">
                 <h3 style="margin:0;"><span class="material-symbols-outlined section-icon-h3">smart_toy</span> Chatbot</h3>
-                <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Receta.</span>
+                <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Crear.</span>
               </div>
               <p style="color: rgba(255,255,255,0.7); padding: 1rem; background: rgba(255,255,255,0.05); border-radius: 8px;">
-                Crea una receta o cárgala desde Administración para ver el widget.
+                Crea un chatbot o carga su configuración desde Administración para ver el widget.
               </p>
             {:else}
               {@const lightbotEmbedUrl = `${window.location.origin}/embed/index.html`}
@@ -2235,7 +2235,7 @@
                 <div style="flex:1; min-width:280px; display:flex; flex-direction:column; gap:0.25rem; justify-content:space-between;">
                   <div class="seccion-header" style="display:flex; align-items:baseline; gap:0.75rem; flex-wrap:wrap; margin-bottom: 0;">
                     <h3 style="margin:0;"><span class="material-symbols-outlined section-icon-h3">smart_toy</span> Chatbot</h3>
-                    <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Receta.</span>
+                    <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Crear.</span>
                   </div>
                   <div style="display:flex; align-items:center; gap:0.6rem; padding:0.6rem 1rem; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px; flex-wrap:wrap; font-size:0.85rem; color:rgba(255,255,255,0.75);">
                     <span><strong>Base:</strong> {lightbotContexto}</span>
@@ -2347,10 +2347,10 @@
             {#if !contextlightContexto}
               <div class="seccion-header" style="display:flex; align-items:baseline; gap:0.75rem; flex-wrap:wrap;">
                 <h3 style="margin:0;"><span class="material-symbols-outlined section-icon-h3">dashboard_2_gear</span> Gestión de Chatbot</h3>
-                <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Receta.</span>
+                <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Crear.</span>
               </div>
               <p style="color: rgba(255,255,255,0.7); padding: 1rem; background: rgba(255,255,255,0.05); border-radius: 8px;">
-                Crea una receta o cárgala desde Administración para ver el widget.
+                Crea un chatbot o carga su configuración desde Administración para ver el widget.
               </p>
             {:else}
               {@const contextlightEmbedUrl = `${window.location.origin}/embed/contextlight.html`}
@@ -2358,7 +2358,7 @@
                 <div style="flex:1; min-width:280px; display:flex; flex-direction:column; gap:0.25rem; justify-content:space-between;">
                   <div class="seccion-header" style="display:flex; align-items:baseline; gap:0.75rem; flex-wrap:wrap; margin-bottom: 0;">
                     <h3 style="margin:0;"><span class="material-symbols-outlined section-icon-h3">dashboard_2_gear</span> Gestión de Chatbot</h3>
-                    <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Receta.</span>
+                    <span class="lightbot-desc" style="margin:0;">Visualizador del widget configurado en Crear.</span>
                   </div>
                   <div style="display:flex; align-items:center; gap:0.6rem; padding:0.6rem 1rem; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px; flex-wrap:wrap; font-size:0.85rem; color:rgba(255,255,255,0.75);">
                     <span><strong>Base:</strong> {contextlightContexto}</span>
@@ -2742,7 +2742,7 @@
             </button>
           </div>
           <p style="color: rgba(255,255,255,0.7); font-size: 0.9rem; margin: 0.25rem 0 1rem 0; line-height: 1.5;">
-            Configuración activa en este ambiente para los embebidos. Se actualiza automáticamente al cargar una receta desde <strong>.config</strong>.
+            Configuración activa en este ambiente para los embebidos. Se actualiza automáticamente al cargar una configuración desde <strong>.config</strong>.
           </p>
 
           <!-- Card: Chatbot -->
@@ -2763,7 +2763,7 @@
                 <span>{lightbotGuardado.historial === 0 ? 'Sin historial' : `${lightbotGuardado.historial} turnos`}</span>
               </div>
             {:else}
-              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — carga una receta desde <strong>.config</strong>.</p>
+              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — carga una configuración desde <strong>.config</strong>.</p>
             {/if}
           </div>
 
@@ -2781,7 +2781,7 @@
                 <span style="font-weight: 600;">{contextlightGuardado.contexto}</span>
               </div>
             {:else}
-              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — carga una receta desde <strong>.config</strong>.</p>
+              <p style="margin:0; color:rgba(255,255,255,0.5); font-style:italic; font-size:0.9rem;">— Sin configurar — carga una configuración desde <strong>.config</strong>.</p>
             {/if}
           </div>
 
@@ -2878,7 +2878,7 @@
 
           {#if recetaCargadaInfo}
             <div style="margin-top: 1rem; padding: 0.85rem 1rem; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; max-width: 560px;">
-              <p style="margin: 0 0 0.5rem 0; color: rgba(255,255,255,0.7); font-size: 0.78rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;">Receta cargada</p>
+              <p style="margin: 0 0 0.5rem 0; color: rgba(255,255,255,0.7); font-size: 0.78rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;">Configuración cargada</p>
               <div style="display:grid; grid-template-columns: max-content 1fr; gap: 0.3rem 0.75rem; font-size: 0.85rem; color: rgba(255,255,255,0.9);">
                 <span style="color: rgba(255,255,255,0.6);">Nombre:</span>
                 <span style="font-weight: 600;">{recetaCargadaInfo.nombre}</span>
@@ -2901,7 +2901,7 @@
           {#if recetaCargando}
             <p style="color: rgba(255,255,255,0.85); font-size: 0.9rem; margin-top: 0.75rem; display:flex; align-items:center; gap:0.5rem;">
               <span class="material-symbols-outlined receta-spin" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20;">progress_activity</span>
-              Ejecutando receta...
+              Ejecutando configuración...
             </p>
           {/if}
 
@@ -2909,7 +2909,7 @@
             <div style="margin-top: 0.75rem; padding: 0.9rem 1rem; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.5); border-radius: 8px;">
               <p style="color: #fbbf24; font-weight: 600; margin: 0 0 0.5rem 0; display:flex; align-items:center; gap:0.4rem;">
                 <span class="material-symbols-outlined" style="font-size:20px; color:#fbbf24; font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 20;">warning</span>
-                Advertencias en la receta "{recetaPendiente.nombre}"
+                Advertencias en la configuración "{recetaPendiente.nombre}"
               </p>
               <ul style="color: rgba(255,255,255,0.85); font-size: 0.88rem; margin: 0 0 0.75rem 1.25rem; padding: 0; line-height: 1.5;">
                 {#each recetaPendiente.advertencias as adv}
