@@ -697,7 +697,7 @@
   // Nombres de los documentos por base — { nombreBase: string[] }. Se llena con la
   // misma respuesta que da el conteo, para listar sin pedirle nada más a la API.
   let vectorizacionDocLists = $state({});
-  // Base cuya lista de documentos está desplegada en Administración › Bases (una a la vez).
+  // Base cuyos documentos se muestran en el modal de Administración › Bases (null = cerrado).
   let baseDocsAbierta = $state(null);
 
   // Abre el documento original en una pestaña nueva (igual que el widget de Gestión).
@@ -1540,6 +1540,9 @@
     }
   }
 </script>
+
+<!-- Esc cierra el modal de documentos de una base. -->
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && baseDocsAbierta) baseDocsAbierta = null; }} />
 
 {#if isEmbedFallback404}
   <div class="embed-404">
@@ -2448,6 +2451,47 @@
     </div>
   {/if}
 
+  <!-- Modal con los documentos de una base (Administración › Bases). Se cierra con
+       el botón, con Esc o con un clic fuera de la tarjeta. -->
+  {#if baseDocsAbierta}
+    {@const docsDeBase = vectorizacionDocLists[baseDocsAbierta] ?? []}
+    <div
+      class="modal-overlay"
+      role="presentation"
+      onclick={(e) => { if (e.target === e.currentTarget) baseDocsAbierta = null; }}
+    >
+      <div class="modal-content modal-docs" role="dialog" aria-modal="true" aria-labelledby="modal-docs-titulo">
+        <h3 id="modal-docs-titulo" class="modal-docs-titulo">
+          <span class="material-symbols-outlined section-icon-h3">folder</span>
+          <span class="modal-docs-titulo-nombre" title={baseDocsAbierta}>{baseDocsAbierta}</span>
+        </h3>
+        {#if docsDeBase.length === 0}
+          <p>Esta base no tiene documentos.</p>
+        {:else}
+          <p>
+            {docsDeBase.length} {docsDeBase.length === 1 ? 'documento' : 'documentos'}. Da clic en uno para abrirlo.
+          </p>
+          <div class="base-docs-list">
+            {#each docsDeBase as doc (doc)}
+              <button
+                class="base-doc-item"
+                title="Abrir documento en una pestaña nueva"
+                onclick={() => verDocumentoDeBase(baseDocsAbierta, doc)}
+              >
+                <span class="material-symbols-outlined base-doc-item-icon">description</span>
+                <span class="base-doc-item-nombre" title={doc}>{doc}</span>
+                <span class="material-symbols-outlined base-doc-item-icon">visibility</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="modal-buttons">
+          <button class="modal-btn cancel" onclick={() => { baseDocsAbierta = null; }}>Cerrar</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
   <!-- Administración section -->
   {#if activeTab === 'admin'}
     <main class="vectorizacion-body">
@@ -2840,14 +2884,12 @@
                   {#if typeof vectorizacionDocCounts[ctx.nombre] === 'number' && vectorizacionDocCounts[ctx.nombre] > 0}
                     <button
                       class="base-doc-count base-doc-count-btn"
-                      class:abierta={baseDocsAbierta === ctx.nombre}
-                      title={baseDocsAbierta === ctx.nombre ? 'Ocultar documentos' : 'Ver documentos de esta base'}
-                      aria-expanded={baseDocsAbierta === ctx.nombre}
-                      onclick={() => { baseDocsAbierta = baseDocsAbierta === ctx.nombre ? null : ctx.nombre; }}
+                      title="Ver documentos de esta base"
+                      aria-haspopup="dialog"
+                      onclick={() => { baseDocsAbierta = ctx.nombre; }}
                     >
                       <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
                       {vectorizacionDocCounts[ctx.nombre]} {vectorizacionDocCounts[ctx.nombre] === 1 ? 'doc' : 'docs'}
-                      <span class="material-symbols-outlined" style="font-size:16px; vertical-align:middle; margin-left:2px;">{baseDocsAbierta === ctx.nombre ? 'expand_less' : 'expand_more'}</span>
                     </button>
                   {:else}
                     <span class="base-doc-count" title="Documentos en esta base">
@@ -2870,21 +2912,6 @@
                     <span class="material-symbols-outlined row-icon">delete</span>
                   </button>
                 </div>
-                {#if baseDocsAbierta === ctx.nombre && (vectorizacionDocLists[ctx.nombre]?.length ?? 0) > 0}
-                  <div class="base-docs-list">
-                    {#each vectorizacionDocLists[ctx.nombre] as doc (doc)}
-                      <button
-                        class="base-doc-item"
-                        title="Abrir documento en una pestaña nueva"
-                        onclick={() => verDocumentoDeBase(ctx.nombre, doc)}
-                      >
-                        <span class="material-symbols-outlined base-doc-item-icon">description</span>
-                        <span class="base-doc-item-nombre">{doc}</span>
-                        <span class="material-symbols-outlined base-doc-item-icon">visibility</span>
-                      </button>
-                    {/each}
-                  </div>
-                {/if}
               {/each}
             </div>
             {#if mensajeBorrarContexto}
@@ -5153,36 +5180,54 @@
     align-items: center;
   }
 
-  /* La pastilla de docs como botón: despliega la lista de documentos de la base. */
+  /* La pastilla de docs como botón: abre el modal con los documentos de la base. */
   .base-doc-count-btn {
     border: 1px solid transparent;
     font-family: inherit;
     cursor: pointer;
     transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
-  .base-doc-count-btn:hover,
-  .base-doc-count-btn.abierta {
+  .base-doc-count-btn:hover {
     background: rgba(0, 200, 255, 0.18);
     border-color: rgba(0, 200, 255, 0.55);
     color: #fff;
   }
 
+  /* Modal de documentos de una base: misma tarjeta que el de confirmación, más ancha. */
+  .modal-content.modal-docs {
+    width: min(520px, 92vw);
+    max-width: none;
+  }
+  .modal-docs-titulo {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .modal-docs-titulo-nombre {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .base-docs-list {
     display: flex;
     flex-direction: column;
     gap: 0.2rem;
-    flex-shrink: 0;
-    margin: -0.2rem 0 0.15rem 1rem;
+    max-height: 50vh;
+    overflow-y: auto;
     padding: 0.4rem;
-    background: rgba(0, 0, 0, 0.15);
-    border-radius: 8px;
-    border-left: 2px solid rgba(0, 200, 255, 0.35);
+    background: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
   }
   .base-doc-item {
     display: flex;
     align-items: center;
     gap: 0.5rem;
     width: 100%;
+    flex-shrink: 0;
     padding: 0.4rem 0.55rem;
     background: none;
     border: none;
