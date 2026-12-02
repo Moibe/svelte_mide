@@ -2502,6 +2502,13 @@
         <div class="vectorizacion-subtabs">
           <button
             class="vectorizacion-subtab-btn"
+            class:active={adminTab === 'defaultcontext'}
+            onclick={() => { adminTab = 'defaultcontext'; if (contextos.length === 0) cargarContextos(); }}
+          >
+            <span class="material-symbols-outlined subtab-icon">star</span> DefaultContext
+          </button>
+          <button
+            class="vectorizacion-subtab-btn"
             class:active={adminTab === 'receta'}
             onclick={() => { adminTab = 'receta'; cargarModelosEmbedding(); cargarContextosVectorizacion(); }}
           >
@@ -2520,13 +2527,6 @@
             onclick={() => { adminTab = 'cargarreceta'; }}
           >
             <span class="material-symbols-outlined subtab-icon">upload_file</span> Carga .config
-          </button>
-          <button
-            class="vectorizacion-subtab-btn"
-            class:active={adminTab === 'defaultcontext'}
-            onclick={() => { adminTab = 'defaultcontext'; if (contextos.length === 0) cargarContextos(); }}
-          >
-            <span class="material-symbols-outlined subtab-icon">star</span> DefaultContext
           </button>
           <button
             class="vectorizacion-subtab-btn"
