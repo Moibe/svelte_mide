@@ -699,6 +699,9 @@
   let vectorizacionDocLists = $state({});
   // Base cuyos documentos se muestran en el modal de Administración › Bases (null = cerrado).
   let baseDocsAbierta = $state(null);
+  // Formulario "Crear nueva base de conocimiento" (Administración › Bases): oculto hasta
+  // que se pica el botón Crear del encabezado del listado.
+  let crearBaseAbierta = $state(false);
 
   // Abre el documento original en una pestaña nueva (igual que el widget de Gestión).
   function verDocumentoDeBase(nombreBase, nombreDoc) {
@@ -2533,10 +2536,96 @@
 
         <!-- Bases: crear una base nueva (izquierda) + listado de las existentes (derecha) -->
         {#if adminTab === 'bases'}
-        <div class="bases-grid">
+        <div class="bases-grid" class:con-crear={crearBaseAbierta}>
+          <div class="modelos-wrap">
+            <div class="seccion-header">
+              <h3><span class="material-symbols-outlined section-icon-h3">folder</span> Bases de Conocimiento</h3>
+              <button
+                class="vectorizacion-action-btn bases-crear-btn"
+                class:activo={crearBaseAbierta}
+                aria-expanded={crearBaseAbierta}
+                title={crearBaseAbierta ? 'Ocultar el formulario de crear' : 'Crear una base de conocimiento nueva'}
+                onclick={() => { crearBaseAbierta = !crearBaseAbierta; }}
+              >
+                <span class="material-symbols-outlined row-icon">add</span> Crear
+              </button>
+              <button onclick={cargarContextosVectorizacion} class="vectorizacion-action-btn" disabled={cargandoVectorizacionContextos} aria-label="Recargar bases" title="Recargar bases">
+                <span class="material-symbols-outlined row-icon">autorenew</span>
+              </button>
+            </div>
+            <p style="color: rgba(255,255,255,0.7); font-size: 0.9rem; margin: 0.25rem 0 1rem 0; line-height: 1.5;">
+              Listado de bases de conocimiento existentes en el ambiente <strong>{AMBIENTE_LABEL}</strong>.
+            </p>
+
+            {#if cargandoVectorizacionContextos}
+              <p style="color: rgba(255,255,255,0.6); font-size: 0.9rem; padding: 1rem 0;">⟳ Cargando bases...</p>
+            {:else if vectorizacionContextos.length === 0}
+              <p style="color: rgba(255,255,255,0.6); font-size: 0.9rem; padding: 1rem 0;">No hay bases de conocimiento disponibles.</p>
+            {:else}
+              <div class="contextos-table">
+                {#each vectorizacionContextos as ctx (ctx.nombre)}
+                  <div class="contexto-row" class:base-default={ctx.nombre === lightbotGuardado.contexto}>
+                    <span class="contexto-nombre">
+                      {#if ctx.nombre === lightbotGuardado.contexto}
+                        <span class="material-symbols-outlined" style="font-size:18px; color:#ffd75e; font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 20; vertical-align:middle; margin-right:4px;" title="Base default actual">star</span>
+                      {/if}
+                      {ctx.nombre}
+                    </span>
+                    {#if typeof vectorizacionDocCounts[ctx.nombre] === 'number' && vectorizacionDocCounts[ctx.nombre] > 0}
+                      <button
+                        class="base-doc-count base-doc-count-btn"
+                        title="Ver documentos de esta base"
+                        aria-haspopup="dialog"
+                        onclick={() => { baseDocsAbierta = ctx.nombre; }}
+                      >
+                        <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
+                        {vectorizacionDocCounts[ctx.nombre]} {vectorizacionDocCounts[ctx.nombre] === 1 ? 'doc' : 'docs'}
+                      </button>
+                    {:else}
+                      <span class="base-doc-count" title="Documentos en esta base">
+                        {#if vectorizacionDocCounts[ctx.nombre] === 'cargando' || vectorizacionDocCounts[ctx.nombre] === undefined}
+                          <span class="material-symbols-outlined receta-spin" style="font-size:14px; vertical-align:middle;">progress_activity</span>
+                        {:else if vectorizacionDocCounts[ctx.nombre] === 'error'}
+                          <span style="color:#fca5a5;">— docs ?</span>
+                        {:else}
+                          <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
+                          {vectorizacionDocCounts[ctx.nombre]} docs
+                        {/if}
+                      </span>
+                    {/if}
+                    <button
+                      class="contexto-borrar-btn"
+                      title="Borrar base de conocimiento"
+                      disabled={cargandoBorrarContexto}
+                      onclick={() => { contextoABorrar = ctx.nombre; mostrarConfirmacionBorrar = true; }}
+                    >
+                      <span class="material-symbols-outlined row-icon">delete</span>
+                    </button>
+                  </div>
+                {/each}
+              </div>
+              {#if mensajeBorrarContexto}
+                <p class="mensaje-contexto" class:success={mensajeBorrarContexto.includes('✅')} style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
+                  {#if mensajeBorrarContexto.startsWith('✅')}
+                    <span class="material-symbols-outlined success-icon">check_circle</span>
+                    {mensajeBorrarContexto.replace(/^✅\s*/, '')}
+                  {:else}
+                    {mensajeBorrarContexto}
+                  {/if}
+                </p>
+              {/if}
+              <p style="color: rgba(255,255,255,0.5); font-size: 0.8rem; margin-top: 0.75rem;">
+                Total: {vectorizacionContextos.length}
+              </p>
+            {/if}
+          </div>
+          {#if crearBaseAbierta}
           <div class="lightbot-wrap">
             <div class="seccion-header">
               <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear nueva base de conocimiento</h3>
+              <button class="bases-crear-cerrar" aria-label="Cerrar" title="Cerrar" onclick={() => { crearBaseAbierta = false; }}>
+                <span class="material-symbols-outlined">close</span>
+              </button>
             </div>
             <p class="lightbot-desc">Crea una base de conocimiento nueva y la pone como la base activa del chatbot. Reemplaza a la actual.</p>
 
@@ -2666,79 +2755,7 @@
               <p style="color: #fff; font-size: 0.85rem; padding: 0.6rem 0.9rem; background: rgba(200,40,40,0.9); border-radius: 6px; margin-top: 0.75rem; font-weight: 500;">{recetaError}</p>
             {/if}
           </div>
-          <div class="modelos-wrap">
-            <div class="seccion-header">
-              <h3><span class="material-symbols-outlined section-icon-h3">folder</span> Bases de Conocimiento</h3>
-              <button onclick={cargarContextosVectorizacion} class="vectorizacion-action-btn" disabled={cargandoVectorizacionContextos} aria-label="Recargar bases" title="Recargar bases">
-                <span class="material-symbols-outlined row-icon">autorenew</span>
-              </button>
-            </div>
-            <p style="color: rgba(255,255,255,0.7); font-size: 0.9rem; margin: 0.25rem 0 1rem 0; line-height: 1.5;">
-              Listado de bases de conocimiento existentes en el ambiente <strong>{AMBIENTE_LABEL}</strong>.
-            </p>
-
-            {#if cargandoVectorizacionContextos}
-              <p style="color: rgba(255,255,255,0.6); font-size: 0.9rem; padding: 1rem 0;">⟳ Cargando bases...</p>
-            {:else if vectorizacionContextos.length === 0}
-              <p style="color: rgba(255,255,255,0.6); font-size: 0.9rem; padding: 1rem 0;">No hay bases de conocimiento disponibles.</p>
-            {:else}
-              <div class="contextos-table">
-                {#each vectorizacionContextos as ctx (ctx.nombre)}
-                  <div class="contexto-row" class:base-default={ctx.nombre === lightbotGuardado.contexto}>
-                    <span class="contexto-nombre">
-                      {#if ctx.nombre === lightbotGuardado.contexto}
-                        <span class="material-symbols-outlined" style="font-size:18px; color:#ffd75e; font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 20; vertical-align:middle; margin-right:4px;" title="Base default actual">star</span>
-                      {/if}
-                      {ctx.nombre}
-                    </span>
-                    {#if typeof vectorizacionDocCounts[ctx.nombre] === 'number' && vectorizacionDocCounts[ctx.nombre] > 0}
-                      <button
-                        class="base-doc-count base-doc-count-btn"
-                        title="Ver documentos de esta base"
-                        aria-haspopup="dialog"
-                        onclick={() => { baseDocsAbierta = ctx.nombre; }}
-                      >
-                        <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
-                        {vectorizacionDocCounts[ctx.nombre]} {vectorizacionDocCounts[ctx.nombre] === 1 ? 'doc' : 'docs'}
-                      </button>
-                    {:else}
-                      <span class="base-doc-count" title="Documentos en esta base">
-                        {#if vectorizacionDocCounts[ctx.nombre] === 'cargando' || vectorizacionDocCounts[ctx.nombre] === undefined}
-                          <span class="material-symbols-outlined receta-spin" style="font-size:14px; vertical-align:middle;">progress_activity</span>
-                        {:else if vectorizacionDocCounts[ctx.nombre] === 'error'}
-                          <span style="color:#fca5a5;">— docs ?</span>
-                        {:else}
-                          <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
-                          {vectorizacionDocCounts[ctx.nombre]} docs
-                        {/if}
-                      </span>
-                    {/if}
-                    <button
-                      class="contexto-borrar-btn"
-                      title="Borrar base de conocimiento"
-                      disabled={cargandoBorrarContexto}
-                      onclick={() => { contextoABorrar = ctx.nombre; mostrarConfirmacionBorrar = true; }}
-                    >
-                      <span class="material-symbols-outlined row-icon">delete</span>
-                    </button>
-                  </div>
-                {/each}
-              </div>
-              {#if mensajeBorrarContexto}
-                <p class="mensaje-contexto" class:success={mensajeBorrarContexto.includes('✅')} style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
-                  {#if mensajeBorrarContexto.startsWith('✅')}
-                    <span class="material-symbols-outlined success-icon">check_circle</span>
-                    {mensajeBorrarContexto.replace(/^✅\s*/, '')}
-                  {:else}
-                    {mensajeBorrarContexto}
-                  {/if}
-                </p>
-              {/if}
-              <p style="color: rgba(255,255,255,0.5); font-size: 0.8rem; margin-top: 0.75rem;">
-                Total: {vectorizacionContextos.length}
-              </p>
-            {/if}
-          </div>
+          {/if}
         </div>
         {/if}
 
@@ -5171,28 +5188,71 @@
     align-items: center;
   }
 
-  /* Administración › Bases: formulario de crear (izquierda) y listado (derecha).
-     En pantallas angostas se apilan, con el formulario primero. */
+  /* Administración › Bases: el listado ocupa todo el ancho. Al picar "Crear" se abre
+     el formulario a la derecha y el listado se encoge. En pantallas angostas se
+     apilan, con el formulario arriba para que quede a la vista al abrirlo. */
   .bases-grid {
     display: grid;
-    grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.5rem;
     align-items: start;
     margin-bottom: 2rem;
+  }
+  .bases-grid.con-crear {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
   }
   .bases-grid > .lightbot-wrap,
   .bases-grid > .modelos-wrap {
     margin-bottom: 0;
   }
-  /* Misma altura de encabezado en las dos tarjetas (una trae botón de recargar y la
-     otra no), para que los títulos queden alineados. */
+  .bases-grid > .lightbot-wrap {
+    animation: slideUp 0.25s ease;
+  }
+  /* Misma altura de encabezado en las dos tarjetas, para que los títulos queden alineados. */
   .bases-grid .seccion-header {
     min-height: 2.25rem;
   }
   @media (max-width: 960px) {
-    .bases-grid {
+    .bases-grid.con-crear {
       grid-template-columns: minmax(0, 1fr);
     }
+    .bases-grid > .lightbot-wrap {
+      order: -1;
+    }
+  }
+
+  /* Botón "Crear" del encabezado del listado: resaltado mientras el formulario está abierto. */
+  .bases-crear-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .bases-crear-btn.activo {
+    background: rgba(0, 200, 255, 0.3);
+    border-color: rgba(0, 200, 255, 0.6);
+  }
+  /* Tache para cerrar el formulario de crear. */
+  .bases-crear-cerrar {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    flex-shrink: 0;
+    background: none;
+    border: none;
+    border-radius: 8px;
+    color: rgba(255, 255, 255, 0.75);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .bases-crear-cerrar:hover {
+    background: rgba(255, 255, 255, 0.15);
+    color: #fff;
+  }
+  .bases-crear-cerrar .material-symbols-outlined {
+    font-size: 20px;
   }
 
   /* La pastilla de docs como botón: abre el modal con los documentos de la base. */
