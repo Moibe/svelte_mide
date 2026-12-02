@@ -151,7 +151,7 @@
   let inputText = $state('');
   let isLoading = $state(false);
   let chatContainer = $state(null);
-  let activeTab = $state('vectorizacion');
+  let activeTab = $state('admin');
   let vectorizacionTab = $state('lightbotpanel');
   let adminTab = $state('receta');
 
@@ -472,6 +472,10 @@
 
   onMount(() => {
     verificarSalud(); // incluye reprogramarTimer() al terminar
+    // La vista inicial es Administración: carga lo mismo que cargan sus botones al abrirla.
+    cargarModelos();
+    cargarModelosEmbedding();
+    cargarContextosVectorizacion();
     return () => clearInterval(timerVerificacion);
   });
 
