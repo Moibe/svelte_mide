@@ -186,24 +186,26 @@
     lightbotErrorCargar = '';
     try {
       const res = await fetch(`${apiUrl.base}/configLightbot`);
-      if (res.status === 404) {
-        lightbotGuardado = { ...LIGHTBOT_DEFAULTS_FALLBACK };
-        lightbotContexto = LIGHTBOT_DEFAULTS_FALLBACK.contexto;
-        lightbotModelo = LIGHTBOT_DEFAULTS_FALLBACK.modelo;
-        lightbotHistorial = LIGHTBOT_DEFAULTS_FALLBACK.historial;
-        return;
+      let cfg = { ...LIGHTBOT_DEFAULTS_FALLBACK }; // 404 = todavía no hay chatbot
+      if (res.status !== 404) {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        cfg = {
+          contexto: data.contexto ?? '',
+          modelo: data.modelo ?? LIGHTBOT_DEFAULTS_FALLBACK.modelo,
+          historial: data.historial ?? LIGHTBOT_DEFAULTS_FALLBACK.historial,
+        };
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const cfg = {
-        contexto: data.contexto ?? '',
-        modelo: data.modelo ?? LIGHTBOT_DEFAULTS_FALLBACK.modelo,
-        historial: data.historial ?? LIGHTBOT_DEFAULTS_FALLBACK.historial,
-      };
+      // Los campos del formulario siguen a lo guardado, salvo que esté abierto en crear: ahí
+      // se arma un chatbot nuevo (en blanco o a medio llenar) y recargar no debe pisarlo.
+      const enCrear = formChatbotAbierto && chatbotModo === 'crear';
       lightbotGuardado = cfg;
-      lightbotContexto = cfg.contexto;
-      lightbotModelo = cfg.modelo;
-      lightbotHistorial = cfg.historial;
+      if (!cfg.contexto) chatbotModo = 'crear'; // sin chatbot no hay nada que editar
+      if (!enCrear) {
+        lightbotContexto = cfg.contexto;
+        lightbotModelo = cfg.modelo;
+        lightbotHistorial = cfg.historial;
+      }
     } catch (err) {
       lightbotErrorCargar = `No se pudo cargar la config: ${err.message}`;
     } finally {
@@ -1092,12 +1094,49 @@
     contextlightContexto = nombreContexto;
   }
 
-  // ─── Chatbot: se crea aparte de la base (Administración › Chatbot › Crear) ──
-  // El formulario edita lightbotContexto / lightbotModelo / lightbotHistorial.
-  let crearChatbotAbierto = $state(false);
+  // ─── Chatbot: se crea y se edita aparte de la base (Administración › Chatbot) ──
+  // Un mismo formulario sirve para las dos cosas y sus campos son lightbotContexto /
+  // lightbotModelo / lightbotHistorial: en modo 'crear' arranca en blanco (chatbot nuevo, que
+  // reemplaza al que haya) y en modo 'editar' arranca con lo que el chatbot tiene guardado.
+  let formChatbotAbierto = $state(false);
+  let chatbotModo = $state('crear');
   let chatbotCargando = $state(false);
   let chatbotMensaje = $state('');
   let chatbotError = $state('');
+
+  // Se está editando el chatbot que ya existe.
+  const editandoChatbot = $derived(chatbotModo === 'editar' && !!lightbotGuardado.contexto);
+
+  function ponerFormChatbot({ contexto, modelo, historial }) {
+    lightbotContexto = contexto;
+    lightbotModelo = modelo;
+    lightbotHistorial = historial;
+    chatbotMensaje = '';
+    chatbotError = '';
+  }
+
+  // Botón "Crear": abre el formulario en blanco, o lo cierra si ya estaba abierto en crear.
+  function alternarCrearChatbot() {
+    if (formChatbotAbierto && !editandoChatbot) { cerrarFormChatbot(); return; }
+    chatbotModo = 'crear';
+    ponerFormChatbot(LIGHTBOT_DEFAULTS_FALLBACK);
+    formChatbotAbierto = true;
+  }
+
+  // Botón "Editar" del chatbot: abre el formulario con lo guardado, o lo cierra si ya lo editaba.
+  function alternarEditarChatbot() {
+    if (formChatbotAbierto && editandoChatbot) { cerrarFormChatbot(); return; }
+    chatbotModo = 'editar';
+    ponerFormChatbot(lightbotGuardado);
+    formChatbotAbierto = true;
+  }
+
+  // Cerrar descarta lo que no se guardó: los campos vuelven a lo que tiene el chatbot.
+  function cerrarFormChatbot() {
+    formChatbotAbierto = false;
+    chatbotModo = 'crear';
+    ponerFormChatbot(lightbotGuardado);
+  }
 
   // Base elegida en el formulario, con los datos que da el listado (null si no existe).
   const chatbotBaseElegida = $derived(vectorizacionContextos.find(c => c.nombre === lightbotContexto) ?? null);
@@ -1109,9 +1148,10 @@
       && !vectorizacionContextos.some(c => c.nombre === lightbotGuardado.contexto)
   );
 
-  // Crea el chatbot del ambiente con una base que ya existe; no crea bases. El API guarda
-  // un solo chatbot por ambiente, así que reemplaza al que hubiera.
-  async function crearChatbot() {
+  // Guarda el chatbot del ambiente con lo que trae el formulario, sobre una base que ya existe
+  // (no crea bases). El API guarda un solo chatbot por ambiente: crear reemplaza al que
+  // hubiera y editar cambia el que hay; para el API es la misma escritura.
+  async function guardarChatbot() {
     chatbotMensaje = '';
     chatbotError = '';
     if (!chatbotBaseElegida) {
@@ -1124,13 +1164,16 @@
     }
 
     chatbotCargando = true;
+    const editando = editandoChatbot;
     const base = chatbotBaseElegida.nombre;
     const modelo = lightbotModelo;
     try {
       await asignarBaseAlChatbot(base);
-      chatbotMensaje = `✅ Chatbot creado con la base "${base}" y el modelo ${modelo}.`;
+      chatbotMensaje = editando
+        ? `✅ Chatbot actualizado: base "${base}" y modelo ${modelo}.`
+        : `✅ Chatbot creado con la base "${base}" y el modelo ${modelo}.`;
     } catch (err) {
-      console.error('%c❌ Error al crear chatbot', 'color:red;font-weight:bold', err);
+      console.error(`%c❌ Error al ${editando ? 'actualizar' : 'crear'} chatbot`, 'color:red;font-weight:bold', err);
       chatbotError = `❌ ${err.message}`;
     } finally {
       chatbotCargando = false;
@@ -3151,19 +3194,21 @@
         </div>
         {/if}
 
-        <!-- Chatbot: el chatbot del ambiente (izquierda) + formulario para crearlo, que se abre
-             con el botón Crear (derecha). Se crea aparte de la base: aquí solo se elige una que ya exista. -->
+        <!-- Chatbot: el chatbot del ambiente (izquierda) + un formulario a la derecha que sirve
+             para crearlo (botón Crear, en blanco) o para editarlo (botón Editar, con lo guardado).
+             Se crea aparte de la base: aquí solo se elige una que ya exista. -->
         {#if adminTab === 'chatbot'}
-        <div class="crear-grid" class:con-crear={crearChatbotAbierto}>
+        <div class="crear-grid" class:con-crear={formChatbotAbierto}>
           <div class="modelos-wrap">
             <div class="seccion-header">
               <h3><span class="material-symbols-outlined section-icon-h3">smart_toy</span> Chatbot</h3>
               <button
                 class="vectorizacion-action-btn crear-abrir-btn"
-                class:activo={crearChatbotAbierto}
-                aria-expanded={crearChatbotAbierto}
-                title={crearChatbotAbierto ? 'Ocultar el formulario de crear' : 'Crear un chatbot nuevo'}
-                onclick={() => { crearChatbotAbierto = !crearChatbotAbierto; }}
+                class:activo={formChatbotAbierto && !editandoChatbot}
+                aria-expanded={formChatbotAbierto && !editandoChatbot}
+                title={formChatbotAbierto && !editandoChatbot ? 'Ocultar el formulario de crear' : 'Crear un chatbot nuevo'}
+                disabled={chatbotCargando || recetaCargando}
+                onclick={() => alternarCrearChatbot()}
               >
                 <span class="material-symbols-outlined row-icon">add</span> Crear
               </button>
@@ -3182,31 +3227,51 @@
             {:else if !lightbotGuardado.contexto}
               <p style="color: rgba(255,255,255,0.6); font-size: 0.9rem; padding: 1rem 0;">No hay chatbot creado todavía.</p>
             {:else}
-              <div class="chatbot-ficha">
-                <span class="chatbot-ficha-etiqueta">Base de conocimiento</span>
-                <span class="chatbot-ficha-valor chatbot-ficha-base">{lightbotGuardado.contexto}</span>
-                <span class="chatbot-ficha-etiqueta">Modelo LLM</span>
-                <span class="chatbot-ficha-valor">{lightbotGuardado.modelo}</span>
-                <span class="chatbot-ficha-etiqueta">Historial</span>
-                <span class="chatbot-ficha-valor">{lightbotGuardado.historial === 0 ? 'Sin historial' : `${lightbotGuardado.historial} turnos`}</span>
+              <div class="chatbot-item">
+                <div class="chatbot-ficha">
+                  <span class="chatbot-ficha-etiqueta">Base de conocimiento</span>
+                  <span class="chatbot-ficha-valor chatbot-ficha-base">{lightbotGuardado.contexto}</span>
+                  <span class="chatbot-ficha-etiqueta">Modelo LLM</span>
+                  <span class="chatbot-ficha-valor">{lightbotGuardado.modelo}</span>
+                  <span class="chatbot-ficha-etiqueta">Historial</span>
+                  <span class="chatbot-ficha-valor">{lightbotGuardado.historial === 0 ? 'Sin historial' : `${lightbotGuardado.historial} turnos`}</span>
+                </div>
+                <button
+                  class="vectorizacion-action-btn crear-abrir-btn chatbot-editar-btn"
+                  class:activo={formChatbotAbierto && editandoChatbot}
+                  aria-expanded={formChatbotAbierto && editandoChatbot}
+                  title={formChatbotAbierto && editandoChatbot ? 'Ocultar el formulario de editar' : 'Editar este chatbot'}
+                  disabled={chatbotCargando || recetaCargando}
+                  onclick={() => alternarEditarChatbot()}
+                >
+                  <span class="material-symbols-outlined row-icon">edit</span> Editar
+                </button>
               </div>
               {#if baseDelChatbotFalta}
                 <p class="chatbot-aviso">
                   <span class="material-symbols-outlined">warning</span>
-                  La base de este chatbot ya no existe. Crea el chatbot de nuevo con otra base.
+                  La base de este chatbot ya no existe. Edítalo y elige otra base.
                 </p>
               {/if}
             {/if}
           </div>
-          {#if crearChatbotAbierto}
+          {#if formChatbotAbierto}
           <div class="lightbot-wrap">
             <div class="seccion-header">
-              <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear nuevo chatbot</h3>
-              <button class="crear-cerrar-btn" aria-label="Cerrar" title="Cerrar" onclick={() => { crearChatbotAbierto = false; }}>
+              {#if editandoChatbot}
+                <h3><span class="material-symbols-outlined section-icon-h3">edit</span> Editar chatbot</h3>
+              {:else}
+                <h3><span class="material-symbols-outlined section-icon-h3">add_circle</span> Crear nuevo chatbot</h3>
+              {/if}
+              <button class="crear-cerrar-btn" aria-label="Cerrar" title={editandoChatbot ? 'Cerrar sin guardar' : 'Cerrar'} onclick={() => cerrarFormChatbot()}>
                 <span class="material-symbols-outlined">close</span>
               </button>
             </div>
-            <p class="lightbot-desc">Crea el chatbot de este ambiente con una base de conocimiento que ya exista. Reemplaza al actual.</p>
+            {#if editandoChatbot}
+              <p class="lightbot-desc">Cambia la base de conocimiento, el modelo LLM o el historial del chatbot de este ambiente.</p>
+            {:else}
+              <p class="lightbot-desc">Crea el chatbot de este ambiente con una base de conocimiento que ya exista. Reemplaza al actual.</p>
+            {/if}
 
             <div class="crear-contexto-form" style="margin-top: 1rem; flex-direction: column; align-items: stretch; max-width: 480px;">
               <div class="form-field">
@@ -3260,30 +3325,35 @@
 
               <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
                 <button
-                  onclick={() => crearChatbot()}
+                  onclick={() => guardarChatbot()}
                   disabled={chatbotCargando || recetaCargando || !chatbotBaseElegida || !lightbotModelo}
                   class="crear-contexto-btn"
-                  title="Crea el chatbot con esta configuración"
+                  title={editandoChatbot ? 'Guarda estos cambios en el chatbot' : 'Crea el chatbot con esta configuración'}
                   style="background: linear-gradient(135deg,#7c3aed,#a855f7); border-color:#7c3aed; display:inline-flex; align-items:center; gap:0.4rem;"
                 >
                   {#if chatbotCargando}
                     <span class="material-symbols-outlined receta-spin" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20;">progress_activity</span>
-                    Creando...
+                    {editandoChatbot ? 'Actualizando...' : 'Creando...'}
+                  {:else if editandoChatbot}
+                    <span class="material-symbols-outlined" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 0, 'wght' 600, 'GRAD' 0, 'opsz' 20;">check</span>
+                    Actualizar
                   {:else}
                     <span class="material-symbols-outlined" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 20;">auto_awesome</span>
                     Crear
                   {/if}
                 </button>
 
+                <!-- Con "Actualizar" al lado, un "Guardar" a secas se confundiría con guardar los
+                     cambios: este botón solo descarga el archivo .config. -->
                 <button
                   onclick={() => guardarReceta()}
                   disabled={chatbotCargando || recetaCargando || !chatbotBaseElegida || !lightbotModelo}
                   class="crear-contexto-btn"
-                  title="Descarga esta configuración como archivo .config"
+                  title="Descarga esta configuración como archivo .config (no cambia el chatbot)"
                   style="background:#198754; border-color:#198754; display:inline-flex; align-items:center; gap:0.4rem;"
                 >
                   <span class="material-symbols-outlined" style="font-size:18px; vertical-align:middle; font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20;">save</span>
-                  Guardar
+                  Guardar .config
                 </button>
               </div>
             </div>
@@ -3431,7 +3501,7 @@
             </button>
           </div>
           <p style="color: rgba(255,255,255,0.7); font-size: 0.9rem; margin: 0.25rem 0 1rem 0; line-height: 1.5;">
-            Configuración activa en este ambiente para los embebidos. Se actualiza al crear un chatbot o al cargar una configuración desde <strong>.config</strong>.
+            Configuración activa en este ambiente para los embebidos. Se actualiza al crear o editar el chatbot, o al cargar una configuración desde <strong>.config</strong>.
           </p>
 
           <!-- Card: Chatbot -->
@@ -5814,16 +5884,30 @@
   }
 
   /* Administración › Chatbot: ficha del chatbot del ambiente (base, modelo e historial). */
-  .chatbot-ficha {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 0.5rem 1.25rem;
+  /* El chatbot existente: sus datos y, a la derecha, el botón para editarlo (si no cabe, baja). */
+  .chatbot-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.75rem 1rem;
     padding: 0.9rem 1rem;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 8px;
+  }
+  .chatbot-ficha {
+    flex: 1 1 15rem;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.5rem 1.25rem;
     font-size: 0.9rem;
     color: rgba(255, 255, 255, 0.9);
+  }
+  /* Los botones que abren el formulario (Crear, Editar) se apagan mientras se guarda. */
+  .crear-abrir-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
   .chatbot-ficha-etiqueta {
     color: rgba(255, 255, 255, 0.6);
