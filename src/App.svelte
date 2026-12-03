@@ -712,20 +712,215 @@
     window.open(url, '_blank', 'noopener');
   }
 
-  async function cargarConteoDocumentos(nombreBase) {
-    vectorizacionDocCounts[nombreBase] = 'cargando';
+  // Trae los documentos de una base (conteo y nombres). Devuelve true si la lectura salió bien.
+  // Con `silencioso` no pasa por el estado 'cargando' ni marca 'error': deja lo que había
+  // mientras llega lo nuevo, para refrescar tras agregar o borrar sin que parpadee.
+  async function cargarConteoDocumentos(nombreBase, { silencioso = false } = {}) {
+    if (!silencioso) vectorizacionDocCounts[nombreBase] = 'cargando';
     try {
       const res = await fetch(`${apiUrl.base}/listarDocumentos?contexto=${encodeURIComponent(nombreBase)}`);
       if (!res.ok) {
-        vectorizacionDocCounts[nombreBase] = 'error';
-        return;
+        if (!silencioso) vectorizacionDocCounts[nombreBase] = 'error';
+        return false;
       }
       const data = await res.json();
       const docs = Array.isArray(data.documentos) ? data.documentos : [];
       vectorizacionDocLists[nombreBase] = docs;
       vectorizacionDocCounts[nombreBase] = docs.length;
+      return true;
     } catch {
-      vectorizacionDocCounts[nombreBase] = 'error';
+      if (!silencioso) vectorizacionDocCounts[nombreBase] = 'error';
+      return false;
+    }
+  }
+
+  // ─── Documentos de una base (modal de Administración › Bases) ───────────────
+  // Cada base administra sus propios documentos: aquí se ven, se agregan y se borran,
+  // sea o no la base del chatbot.
+  //
+  // Cola de PDFs por integrar a docsColaBase: [{ id, archivo, estado, detalle }], con
+  // estado 'espera' | 'subiendo' | 'ok' | 'duplicado' | 'error'.
+  let docsCola = $state([]);
+  let docsColaBase = $state('');
+  let docsIntegrando = $state(false);
+  let docsColaSeq = 0;
+  // Documento que espera confirmación para borrarse (null = ninguno) y resultado del último borrado.
+  let docABorrar = $state(null);
+  let docsBorrando = $state(false);
+  let docsMensaje = $state('');
+  let inputDocs = $state(null);
+
+  function abrirDocsDeBase(nombreBase) {
+    // La cola es de una sola base: al abrir otra se descarta, salvo que siga integrando.
+    if (!docsIntegrando && docsColaBase !== nombreBase) {
+      docsCola = [];
+      docsColaBase = '';
+    }
+    docsMensaje = '';
+    baseDocsAbierta = nombreBase;
+  }
+
+  function cerrarDocsDeBase() {
+    if (docsBorrando) return;
+    docABorrar = null;
+    baseDocsAbierta = null;
+    // Si se cierra a media integración, la cola sigue y se vuelve a ver al reabrir esa base.
+    if (!docsIntegrando) {
+      docsCola = [];
+      docsColaBase = '';
+    }
+  }
+
+  function elegirDocsParaIntegrar(e) {
+    const archivos = [...(e.target.files ?? [])];
+    e.target.value = ''; // para poder volver a elegir el mismo archivo
+    if (archivos.length === 0 || docsIntegrando || !baseDocsAbierta) return;
+    // Lo elegido se suma a lo que sigue en espera; lo ya terminado sale de la lista.
+    const enEspera = docsColaBase === baseDocsAbierta ? docsCola.filter(i => i.estado === 'espera') : [];
+    const yaEnCola = new Set(enEspera.map(i => i.archivo.name));
+    docsColaBase = baseDocsAbierta;
+    docsCola = [
+      ...enEspera,
+      ...archivos.filter(a => !yaEnCola.has(a.name)).map(a => {
+        // El API solo sabe leer PDF: lo demás se marca aquí, sin mandarlo.
+        const esPdf = a.name.toLowerCase().endsWith('.pdf');
+        return {
+          id: ++docsColaSeq,
+          archivo: a,
+          estado: esPdf ? 'espera' : 'error',
+          detalle: esPdf ? '' : 'Solo se pueden integrar archivos PDF.',
+        };
+      }),
+    ];
+  }
+
+  function quitarDeColaDocs(id) {
+    docsCola = docsCola.filter(i => i.id !== id);
+  }
+
+  // " (N docs)" para poner junto al nombre de una base: el conteo leído de la base —que se
+  // refresca al agregar o borrar— y, mientras no llega, el que vino con el listado.
+  function etiquetaDocsDeBase(ctx) {
+    const leido = vectorizacionDocCounts[ctx.nombre];
+    const n = typeof leido === 'number' ? leido : ctx.info.documentos;
+    return typeof n === 'number' ? ` (${n} ${n === 1 ? 'doc' : 'docs'})` : '';
+  }
+
+  function tamanoArchivo(bytes) {
+    return bytes >= 1024 * 1024
+      ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  // Integra en la base, uno por uno, los PDFs en espera. Sigue aunque se cierre el modal.
+  async function integrarColaDocs() {
+    const base = docsColaBase;
+    if (!base || docsIntegrando) return;
+    docsIntegrando = true;
+    docsMensaje = '';
+    // Si el API contesta que la base ya no existe, lo que falta de la cola no se manda.
+    let baseFalta = false;
+    try {
+      for (const item of docsCola) {
+        if (item.estado !== 'espera') continue;
+        if (baseFalta) {
+          item.estado = 'error';
+          item.detalle = 'No se envió: la base ya no existe.';
+          continue;
+        }
+        item.estado = 'subiendo';
+        try {
+          const formData = new FormData();
+          formData.append('documento', item.archivo);
+
+          console.groupCollapsed(`%c📤 POST /integrarDocumento`, 'color:#0077ff;font-weight:bold;font-size:12px');
+          console.log('URL enviada :', `${apiUrl.real}/integrarDocumento`);
+          console.log('Base        :', base);
+          console.log('Archivo     :', item.archivo.name);
+          console.groupEnd();
+
+          const res = await fetch(`${apiUrl.base}/integrarDocumento?contexto=${encodeURIComponent(base)}`, {
+            method: 'POST',
+            body: formData,
+          });
+          const texto = await res.text().catch(() => '');
+          let data = null;
+          try { data = JSON.parse(texto); } catch {}
+          if (!res.ok) {
+            const detalle = data?.detail
+              ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+              : (texto || '(sin detalles)');
+            throw new Error(`HTTP ${res.status}: ${detalle}`);
+          }
+          // El API contesta 200 también cuando no integró nada —el PDF ya estaba (mismo
+          // contenido) o la base no existe— y solo lo dice en el mensaje.
+          const mensaje = typeof data?.mensaje === 'string' ? data.mensaje : '';
+          if (mensaje.includes('No existe el contexto')) {
+            baseFalta = true;
+            throw new Error(mensaje);
+          }
+          item.estado = mensaje.includes('ya había sido integrado') ? 'duplicado' : 'ok';
+          item.detalle = mensaje;
+        } catch (err) {
+          console.error('%c❌ Error al integrar documento', 'color:red;font-weight:bold', err);
+          item.estado = 'error';
+          item.detalle = err.message;
+        }
+        // Tras cada archivo se refresca la base, para que el listado crezca conforme avanza.
+        // Si la base ya no existe no se relee: en el API, pedir los documentos de una base
+        // que no existe la crea vacía.
+        if (!baseFalta) await cargarConteoDocumentos(base, { silencioso: true });
+      }
+    } finally {
+      docsIntegrando = false;
+    }
+  }
+
+  // Borra de la base abierta el documento que está en confirmación.
+  async function borrarDocDeBase() {
+    const base = baseDocsAbierta;
+    const doc = docABorrar;
+    if (!base || !doc || docsBorrando) return;
+    docsBorrando = true;
+    docsMensaje = '';
+    try {
+      const payload = { filename: doc, contexto: base };
+
+      console.groupCollapsed(`%c📤 DELETE /quitarDocumento`, 'color:#ff6b35;font-weight:bold;font-size:12px');
+      console.log('URL enviada :', `${apiUrl.real}/quitarDocumento`);
+      console.log('Payload     :', payload);
+      console.groupEnd();
+
+      const res = await fetch(`${apiUrl.base}/quitarDocumento`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const texto = await res.text().catch(() => '');
+        let detalle = texto || '(sin detalles)';
+        try {
+          const j = JSON.parse(texto);
+          if (j.detail) detalle = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+        } catch {}
+        throw new Error(`HTTP ${res.status}: ${detalle}`);
+      }
+      // El API contesta "borrado" aunque no haya encontrado nada que borrar; lo que cuenta
+      // es si el documento sigue en la base al volver a leerla.
+      const releida = await cargarConteoDocumentos(base, { silencioso: true });
+      if (!releida) {
+        docsMensaje = `✅ El API contestó que borró "${doc}" (no se pudo releer la base para confirmarlo).`;
+      } else if ((vectorizacionDocLists[base] ?? []).includes(doc)) {
+        docsMensaje = `❌ El API contestó que borró "${doc}", pero sigue en la base.`;
+      } else {
+        docsMensaje = `✅ Documento "${doc}" borrado.`;
+      }
+    } catch (err) {
+      console.error('%c❌ Error al borrar documento', 'color:red;font-weight:bold', err);
+      docsMensaje = `❌ No se pudo borrar "${doc}": ${err.message}`;
+    } finally {
+      docsBorrando = false;
+      docABorrar = null;
     }
   }
 
@@ -840,7 +1035,7 @@
         throw new Error(`La base "${nombreCreado}" ya existe. Recarga el listado e intenta de nuevo.`);
       }
 
-      mensajeCrearContexto = `✅ Base "${nombreCreado}" creada. Ya puedes elegirla al crear un chatbot.`;
+      mensajeCrearContexto = `✅ Base "${nombreCreado}" creada. Agrégale documentos desde el listado, con su botón de docs.`;
       nuevoContextoNombre = '';
 
       // El formulario conserva el embedding y la medida. Se recarga el listado antes de soltar
@@ -1625,7 +1820,12 @@
 </script>
 
 <!-- Esc cierra el modal de documentos de una base. -->
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && baseDocsAbierta) baseDocsAbierta = null; }} />
+<!-- Esc cierra lo que esté encima: primero la confirmación de borrar un documento, luego el modal de documentos. -->
+<svelte:window onkeydown={(e) => {
+  if (e.key !== 'Escape') return;
+  if (docABorrar) { if (!docsBorrando) docABorrar = null; }
+  else if (baseDocsAbierta) cerrarDocsDeBase();
+}} />
 
 {#if isEmbedFallback404}
   <div class="embed-404">
@@ -2538,42 +2738,181 @@
     </div>
   {/if}
 
-  <!-- Modal con los documentos de una base (Administración › Bases). Se cierra con
-       el botón, con Esc o con un clic fuera de la tarjeta. -->
+  <!-- Modal con los documentos de una base (Administración › Bases): se abren, se agregan
+       (PDFs, uno por uno) y se borran. Se cierra con el botón, con Esc o con un clic fuera
+       de la tarjeta; si hay una integración en curso, sigue aunque se cierre. -->
   {#if baseDocsAbierta}
-    {@const docsDeBase = vectorizacionDocLists[baseDocsAbierta] ?? []}
+    {@const docsDeBase = vectorizacionDocLists[baseDocsAbierta]}
+    {@const colaDeEstaBase = docsColaBase === baseDocsAbierta ? docsCola : []}
+    {@const enEspera = colaDeEstaBase.filter(i => i.estado === 'espera').length}
+    {@const integrandoEnOtra = docsIntegrando && docsColaBase !== baseDocsAbierta}
     <div
       class="modal-overlay"
       role="presentation"
-      onclick={(e) => { if (e.target === e.currentTarget) baseDocsAbierta = null; }}
+      onclick={(e) => { if (e.target === e.currentTarget) cerrarDocsDeBase(); }}
     >
       <div class="modal-content modal-docs" role="dialog" aria-modal="true" aria-labelledby="modal-docs-titulo">
         <h3 id="modal-docs-titulo" class="modal-docs-titulo">
           <span class="material-symbols-outlined section-icon-h3">folder</span>
           <span class="modal-docs-titulo-nombre" title={baseDocsAbierta}>{baseDocsAbierta}</span>
         </h3>
-        {#if docsDeBase.length === 0}
+        {#if docsDeBase === undefined}
+          <p>
+            {vectorizacionDocCounts[baseDocsAbierta] === 'error' ? 'No se pudieron cargar los documentos de esta base.' : '⟳ Cargando documentos...'}
+          </p>
+        {:else if docsDeBase.length === 0}
           <p>Esta base no tiene documentos.</p>
         {:else}
           <p>
             {docsDeBase.length} {docsDeBase.length === 1 ? 'documento' : 'documentos'}. Da clic en uno para abrirlo.
           </p>
-          <div class="base-docs-list">
+          <div class="base-docs-list" class:larga={docsDeBase.length > 2}>
             {#each docsDeBase as doc (doc)}
-              <button
-                class="base-doc-item"
-                title="Abrir documento en una pestaña nueva"
-                onclick={() => verDocumentoDeBase(baseDocsAbierta, doc)}
-              >
-                <span class="material-symbols-outlined base-doc-item-icon">description</span>
-                <span class="base-doc-item-nombre" title={doc}>{doc}</span>
-                <span class="material-symbols-outlined base-doc-item-icon">visibility</span>
-              </button>
+              <div class="base-doc-row">
+                <button
+                  class="base-doc-item"
+                  title="Abrir documento en una pestaña nueva"
+                  onclick={() => verDocumentoDeBase(baseDocsAbierta, doc)}
+                >
+                  <span class="material-symbols-outlined base-doc-item-icon">description</span>
+                  <span class="base-doc-item-nombre" title={doc}>{doc}</span>
+                  <span class="material-symbols-outlined base-doc-item-icon">visibility</span>
+                </button>
+                <!-- Mientras se integra no se borra: el API hace una cosa a la vez. -->
+                <button
+                  class="base-doc-borrar"
+                  title={docsIntegrando ? 'Espera a que termine la integración para borrar' : 'Borrar documento'}
+                  aria-label={`Borrar ${doc}`}
+                  disabled={docsBorrando || docsIntegrando}
+                  onclick={() => { docABorrar = doc; }}
+                >
+                  <span class="material-symbols-outlined">delete</span>
+                </button>
+              </div>
             {/each}
           </div>
         {/if}
+
+        {#if docsMensaje.startsWith('✅')}
+          <div class="mensaje-contexto success docs-mensaje" role="status">
+            <span class="material-symbols-outlined success-icon">check_circle</span>
+            {docsMensaje.replace(/^✅\s*/, '')}
+          </div>
+        {:else if docsMensaje}
+          <div class="crear-error docs-mensaje" role="alert">{docsMensaje}</div>
+        {/if}
+
+        <button
+          class="docs-agregar"
+          disabled={docsIntegrando}
+          title="Elegir uno o varios PDF para integrarlos a esta base"
+          onclick={() => inputDocs?.click()}
+        >
+          <span class="material-symbols-outlined">add</span> Agregar documentos
+        </button>
+        <span class="crear-ayuda docs-ayuda">Solo archivos PDF; puedes elegir varios a la vez.</span>
+        <input
+          bind:this={inputDocs}
+          id="modal-docs-archivos"
+          type="file"
+          accept=".pdf,application/pdf"
+          multiple
+          hidden
+          aria-label="Archivos PDF a integrar"
+          onchange={elegirDocsParaIntegrar}
+        />
+
+        {#if colaDeEstaBase.length > 0}
+          <div class="docs-cola" aria-live="polite">
+            <ul>
+              {#each colaDeEstaBase as item (item.id)}
+                <li class="docs-cola-item" data-estado={item.estado}>
+                  <span class="docs-cola-nombre" title={item.archivo.name}>{item.archivo.name}</span>
+                  <span class="docs-cola-estado" title={item.estado === 'error' ? undefined : (item.detalle || undefined)}>
+                    {#if item.estado === 'espera'}
+                      {tamanoArchivo(item.archivo.size)}
+                    {:else if item.estado === 'subiendo'}
+                      <span class="material-symbols-outlined receta-spin">progress_activity</span> Integrando…
+                    {:else if item.estado === 'ok'}
+                      <span class="material-symbols-outlined">check_circle</span> Integrado
+                    {:else if item.estado === 'duplicado'}
+                      <span class="material-symbols-outlined">info</span> Ya estaba
+                    {:else}
+                      <span class="material-symbols-outlined">error</span> Error
+                    {/if}
+                  </span>
+                  {#if item.estado === 'espera' && !docsIntegrando}
+                    <button
+                      class="docs-cola-quitar"
+                      title="Quitar de la lista"
+                      aria-label={`Quitar ${item.archivo.name}`}
+                      onclick={() => quitarDeColaDocs(item.id)}
+                    >
+                      <span class="material-symbols-outlined">close</span>
+                    </button>
+                  {/if}
+                  {#if item.estado === 'error' && item.detalle}
+                    <span class="docs-cola-detalle">{item.detalle}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+            {#if docsIntegrando}
+              <div class="progreso-wrap">
+                <div class="progreso-bar indeterminate"></div>
+              </div>
+              <span class="docs-cola-nota">Se integran uno por uno y puede tardar. Puedes cerrar esta ventana: la integración sigue.</span>
+            {/if}
+          </div>
+        {/if}
+        {#if integrandoEnOtra}
+          <span class="docs-cola-nota">Se están integrando documentos en la base <strong>{docsColaBase}</strong>. Cuando termine podrás agregar aquí.</span>
+        {/if}
+
         <div class="modal-buttons">
-          <button class="modal-btn cancel" onclick={() => { baseDocsAbierta = null; }}>Cerrar</button>
+          {#if docsIntegrando && docsColaBase === baseDocsAbierta}
+            <button class="modal-btn confirm" disabled>⟳ Integrando...</button>
+          {:else if enEspera > 0}
+            <button class="modal-btn confirm" onclick={() => integrarColaDocs()}>
+              Integrar {enEspera === 1 ? '1 documento' : `${enEspera} documentos`}
+            </button>
+          {/if}
+          <button class="modal-btn cancel" onclick={() => cerrarDocsDeBase()}>Cerrar</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Confirmación de borrar un documento. Va después del modal de documentos para quedar encima. -->
+  {#if docABorrar && baseDocsAbierta}
+    <div
+      class="modal-overlay"
+      role="presentation"
+      onclick={(e) => { if (e.target === e.currentTarget && !docsBorrando) docABorrar = null; }}
+    >
+      <div class="modal-content modal-borrar-doc" role="alertdialog" aria-modal="true" aria-labelledby="modal-borrar-doc-titulo">
+        <h3 id="modal-borrar-doc-titulo">⚠️ Confirmar Borrado de Documento</h3>
+        <p>
+          ¿Estás seguro de que deseas borrar el documento <strong>"{docABorrar}"</strong> de la base de conocimiento <strong>"{baseDocsAbierta}"</strong>?
+        </p>
+        <p style="font-size: 0.85rem; color: rgba(255,255,255,0.6);">
+          Esta acción es irreversible.
+        </p>
+        <div class="modal-buttons">
+          <button
+            onclick={() => { docABorrar = null; }}
+            disabled={docsBorrando}
+            class="modal-btn cancel"
+          >
+            Cancelar
+          </button>
+          <button
+            onclick={() => borrarDocDeBase()}
+            disabled={docsBorrando}
+            class="modal-btn danger"
+          >
+            {docsBorrando ? '⟳ Borrando...' : 'Sí, borrar'}
+          </button>
         </div>
       </div>
     </div>
@@ -2646,7 +2985,7 @@
               </button>
             </div>
             <p style="color: rgba(255,255,255,0.7); font-size: 0.9rem; margin: 0.25rem 0 1rem 0; line-height: 1.5;">
-              Listado de bases de conocimiento existentes en el ambiente <strong>{AMBIENTE_LABEL}</strong>.
+              Listado de bases de conocimiento existentes en el ambiente <strong>{AMBIENTE_LABEL}</strong>. Cada base tiene sus propios documentos: da clic en sus <strong>docs</strong> para verlos, agregar o borrar.
             </p>
 
             {#if cargandoVectorizacionContextos}
@@ -2663,25 +3002,24 @@
                       {/if}
                       {ctx.nombre}
                     </span>
-                    {#if typeof vectorizacionDocCounts[ctx.nombre] === 'number' && vectorizacionDocCounts[ctx.nombre] > 0}
+                    <!-- La pastilla abre los documentos de la base, también si está vacía:
+                         ahí mismo se le agregan. -->
+                    {#if typeof vectorizacionDocCounts[ctx.nombre] === 'number'}
                       <button
                         class="base-doc-count base-doc-count-btn"
-                        title="Ver documentos de esta base"
+                        title="Ver, agregar o borrar los documentos de esta base"
                         aria-haspopup="dialog"
-                        onclick={() => { baseDocsAbierta = ctx.nombre; }}
+                        onclick={() => abrirDocsDeBase(ctx.nombre)}
                       >
                         <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
                         {vectorizacionDocCounts[ctx.nombre]} {vectorizacionDocCounts[ctx.nombre] === 1 ? 'doc' : 'docs'}
                       </button>
                     {:else}
                       <span class="base-doc-count" title="Documentos en esta base">
-                        {#if vectorizacionDocCounts[ctx.nombre] === 'cargando' || vectorizacionDocCounts[ctx.nombre] === undefined}
-                          <span class="material-symbols-outlined receta-spin" style="font-size:14px; vertical-align:middle;">progress_activity</span>
-                        {:else if vectorizacionDocCounts[ctx.nombre] === 'error'}
+                        {#if vectorizacionDocCounts[ctx.nombre] === 'error'}
                           <span style="color:#fca5a5;">— docs ?</span>
                         {:else}
-                          <span class="material-symbols-outlined" style="font-size:14px; vertical-align:middle; margin-right:3px;">description</span>
-                          {vectorizacionDocCounts[ctx.nombre]} docs
+                          <span class="material-symbols-outlined receta-spin" style="font-size:14px; vertical-align:middle;">progress_activity</span>
                         {/if}
                       </span>
                     {/if}
@@ -2719,7 +3057,7 @@
                 <span class="material-symbols-outlined">close</span>
               </button>
             </div>
-            <p class="lightbot-desc">Crea una base de conocimiento vacía. Para usarla, elígela al crear un chatbot en la pestaña <strong>Chatbot</strong>.</p>
+            <p class="lightbot-desc">Crea una base de conocimiento vacía. Después agrégale documentos desde el listado, con su botón de <strong>docs</strong>, y elígela al crear un chatbot en la pestaña <strong>Chatbot</strong>.</p>
 
             <div class="crear-contexto-form" style="margin-top: 1rem; flex-direction: column; align-items: stretch; max-width: 480px;">
               <div class="form-field">
@@ -2887,7 +3225,7 @@
                 >
                   <option value="">-- Selecciona Base --</option>
                   {#each vectorizacionContextos as ctx (ctx.nombre)}
-                    <option value={ctx.nombre}>{ctx.nombre}{typeof ctx.info.documentos === 'number' ? ` (${ctx.info.documentos} ${ctx.info.documentos === 1 ? 'doc' : 'docs'})` : ''}</option>
+                    <option value={ctx.nombre}>{ctx.nombre}{etiquetaDocsDeBase(ctx)}</option>
                   {/each}
                 </select>
                 {#if vectorizacionContextosListo && vectorizacionContextos.length === 0}
@@ -5522,10 +5860,26 @@
     color: #fff;
   }
 
-  /* Modal de documentos de una base: misma tarjeta que el de confirmación, más ancha. */
+  /* Modal de documentos de una base: misma tarjeta que el de confirmación, más ancha.
+     Es una columna que no pasa del alto de la pantalla: si no cabe, primero se encoge el
+     listado (que tiene su propio scroll) y, si aun así no alcanza, se desplaza la tarjeta. */
   .modal-content.modal-docs {
     width: min(520px, 92vw);
     max-width: none;
+    max-height: 92vh;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+  }
+  .modal-content.modal-docs > * {
+    flex-shrink: 0;
+  }
+  /* Solo un listado largo se encoge (hasta dejar unos renglones); uno corto mide lo que mide. */
+  .modal-content.modal-docs > .base-docs-list.larga {
+    flex-shrink: 1;
+    min-height: 5.5rem;
   }
   .modal-docs-titulo {
     display: flex;
@@ -5582,6 +5936,184 @@
     font-size: 17px;
     flex-shrink: 0;
     color: rgba(255, 255, 255, 0.65);
+  }
+  /* Cada documento: el nombre lo abre y el bote lo borra. */
+  .base-doc-row {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+    flex-shrink: 0;
+  }
+  .base-doc-row .base-doc-item {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+  .base-doc-borrar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    flex-shrink: 0;
+    background: none;
+    border: none;
+    border-radius: 6px;
+    color: rgba(255, 255, 255, 0.65);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .base-doc-borrar:hover:not(:disabled) {
+    background: rgba(255, 80, 80, 0.28);
+    color: #fecaca;
+  }
+  .base-doc-borrar:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .base-doc-borrar .material-symbols-outlined {
+    font-size: 18px;
+  }
+
+  /* Resultado del último borrado, dentro del modal. */
+  .docs-mensaje {
+    margin-top: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  /* Botón para elegir PDFs: a todo lo ancho y punteado, como zona de carga. */
+  .docs-agregar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    width: 100%;
+    margin-top: 0.75rem;
+    padding: 0.6rem 0.9rem;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px dashed rgba(255, 255, 255, 0.45);
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: #fff;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .docs-agregar:hover:not(:disabled) {
+    background: rgba(0, 200, 255, 0.18);
+    border-color: rgba(0, 200, 255, 0.7);
+  }
+  .docs-agregar:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .docs-agregar .material-symbols-outlined {
+    font-size: 18px;
+  }
+  .docs-ayuda {
+    display: block;
+    margin-top: 0.35rem;
+    text-align: center;
+  }
+
+  /* Cola de PDFs por integrar, con el estado de cada uno. */
+  .docs-cola {
+    margin-top: 0.75rem;
+  }
+  .docs-cola ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    max-height: 34vh;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+  }
+  .docs-cola-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 0.5rem;
+    flex-shrink: 0;
+    padding: 0.4rem 0.6rem;
+    background: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    font-size: 0.83rem;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .docs-cola-item[data-estado='error'] {
+    border-color: rgba(252, 165, 165, 0.5);
+  }
+  .docs-cola-nombre {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .docs-cola-estado {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.78rem;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.65);
+  }
+  .docs-cola-estado .material-symbols-outlined {
+    font-size: 16px;
+  }
+  .docs-cola-item[data-estado='subiendo'] .docs-cola-estado { color: #7dd3fc; }
+  .docs-cola-item[data-estado='ok'] .docs-cola-estado { color: #86efac; }
+  .docs-cola-item[data-estado='duplicado'] .docs-cola-estado { color: #fcd34d; }
+  .docs-cola-item[data-estado='error'] .docs-cola-estado { color: #fca5a5; }
+  .docs-cola-detalle {
+    grid-column: 1 / -1;
+    margin-top: 0.2rem;
+    font-size: 0.76rem;
+    line-height: 1.35;
+    color: #fecaca;
+    overflow-wrap: anywhere;
+  }
+  .docs-cola-quitar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    background: none;
+    border: none;
+    border-radius: 6px;
+    color: rgba(255, 255, 255, 0.7);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .docs-cola-quitar:hover {
+    background: rgba(255, 255, 255, 0.15);
+    color: #fff;
+  }
+  .docs-cola-quitar .material-symbols-outlined {
+    font-size: 16px;
+  }
+  .docs-cola-nota {
+    display: block;
+    margin-top: 0.5rem;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  /* Botón de acción principal de un modal: el morado de los botones "Crear". */
+  .modal-btn.confirm {
+    background: linear-gradient(135deg, #7c3aed, #a855f7);
+    color: #fff;
+    border: 1px solid #7c3aed;
+  }
+  .modal-btn.confirm:hover:not(:disabled) {
+    filter: brightness(1.12);
   }
 
   .contexto-row.base-default {
