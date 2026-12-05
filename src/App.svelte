@@ -170,10 +170,15 @@
   }
 
   // Lightbot config (defaults para embed) — persistidos en backend por ambiente
-  const LIGHTBOT_DEFAULTS_FALLBACK = { contexto: '', modelo: 'mistral', historial: 3 };
+  // Nombre que el widget muestra en su encabezado y primer mensaje del chat, si el chatbot no trae los suyos.
+  const CHATBOT_NOMBRE_DEFAULT = 'Asistente MIDE';
+  const CHATBOT_SALUDO_DEFAULT = '¡Hola! Soy el asistente del MIDE. ¿En qué puedo ayudarte hoy?';
+  const LIGHTBOT_DEFAULTS_FALLBACK = { contexto: '', modelo: 'mistral', historial: 3, nombre: CHATBOT_NOMBRE_DEFAULT, mensaje_inicial: CHATBOT_SALUDO_DEFAULT };
   let lightbotContexto = $state(LIGHTBOT_DEFAULTS_FALLBACK.contexto);
   let lightbotModelo = $state(LIGHTBOT_DEFAULTS_FALLBACK.modelo);
   let lightbotHistorial = $state(LIGHTBOT_DEFAULTS_FALLBACK.historial);
+  let lightbotNombre = $state(LIGHTBOT_DEFAULTS_FALLBACK.nombre);
+  let lightbotMensajeInicial = $state(LIGHTBOT_DEFAULTS_FALLBACK.mensaje_inicial);
   let lightbotGuardado = $state({ ...LIGHTBOT_DEFAULTS_FALLBACK });
   let lightbotGuardadoFlash = $state(false);
   let lightbotFlashTimer = null;
@@ -194,6 +199,8 @@
           contexto: data.contexto ?? '',
           modelo: data.modelo ?? LIGHTBOT_DEFAULTS_FALLBACK.modelo,
           historial: data.historial ?? LIGHTBOT_DEFAULTS_FALLBACK.historial,
+          nombre: data.nombre || CHATBOT_NOMBRE_DEFAULT,
+          mensaje_inicial: data.mensaje_inicial || CHATBOT_SALUDO_DEFAULT,
         };
       }
       // Los campos del formulario siguen a lo guardado, salvo que esté abierto en crear: ahí
@@ -205,6 +212,8 @@
         lightbotContexto = cfg.contexto;
         lightbotModelo = cfg.modelo;
         lightbotHistorial = cfg.historial;
+        lightbotNombre = cfg.nombre;
+        lightbotMensajeInicial = cfg.mensaje_inicial;
       }
     } catch (err) {
       lightbotErrorCargar = `No se pudo cargar la config: ${err.message}`;
@@ -215,7 +224,8 @@
 
   async function guardarLightbotDefaults() {
     lightbotErrorGuardar = '';
-    const snap = { contexto: lightbotContexto, modelo: lightbotModelo, historial: lightbotHistorial };
+    // Este guardado no toca el nombre ni el mensaje inicial: se mandan los que ya tiene el chatbot.
+    const snap = { contexto: lightbotContexto, modelo: lightbotModelo, historial: lightbotHistorial, nombre: lightbotGuardado.nombre, mensaje_inicial: lightbotGuardado.mensaje_inicial };
     try {
       const res = await fetch(`${apiUrl.base}/configLightbot`, {
         method: 'POST',
@@ -1056,7 +1066,14 @@
   // pone la misma base en el Admin: el widget de documentos administra la base del chatbot.
   // Lanza Error si alguno de los dos POST falla.
   async function asignarBaseAlChatbot(nombreContexto) {
-    const snap = { contexto: nombreContexto, modelo: lightbotModelo, historial: lightbotHistorial };
+    // Nombre y mensaje inicial vacíos se guardan como los textos por defecto.
+    const snap = {
+      contexto: nombreContexto,
+      modelo: lightbotModelo,
+      historial: lightbotHistorial,
+      nombre: lightbotNombre.trim() || CHATBOT_NOMBRE_DEFAULT,
+      mensaje_inicial: lightbotMensajeInicial.trim() || CHATBOT_SALUDO_DEFAULT,
+    };
 
     console.groupCollapsed('%c✨ Asignar al Chatbot', 'color:#a855f7;font-weight:bold');
     console.log('URL:', `${apiUrl.real}/configLightbot`);
@@ -1074,6 +1091,8 @@
     // El chatbot ya quedó guardado aunque falle el paso del Admin: se refleja desde ahora.
     lightbotGuardado = snap;
     lightbotContexto = nombreContexto;
+    lightbotNombre = snap.nombre;
+    lightbotMensajeInicial = snap.mensaje_inicial;
 
     const snapAdmin = { contexto: nombreContexto };
 
@@ -1107,8 +1126,10 @@
   // Se está editando el chatbot que ya existe.
   const editandoChatbot = $derived(chatbotModo === 'editar' && !!lightbotGuardado.contexto);
 
-  function ponerFormChatbot({ contexto, modelo, historial }) {
+  function ponerFormChatbot({ contexto, modelo, historial, nombre, mensaje_inicial }) {
     lightbotContexto = contexto;
+    lightbotNombre = nombre ?? CHATBOT_NOMBRE_DEFAULT;
+    lightbotMensajeInicial = mensaje_inicial ?? CHATBOT_SALUDO_DEFAULT;
     lightbotModelo = modelo;
     lightbotHistorial = historial;
     chatbotMensaje = '';
@@ -1295,6 +1316,8 @@
       chunk_size: chunk,
       modelo_llm: lightbotModelo,
       historial: lightbotHistorial,
+      nombre_chatbot: lightbotNombre.trim() || CHATBOT_NOMBRE_DEFAULT,
+      mensaje_inicial: lightbotMensajeInicial.trim() || CHATBOT_SALUDO_DEFAULT,
       generado: new Date().toISOString(),
     };
 
@@ -1450,6 +1473,9 @@
         nuevoContextoChunkSize = String(data.chunk_size ?? '1500');
         lightbotModelo = data.modelo_llm ?? 'mistral';
         lightbotHistorial = typeof data.historial === 'number' ? data.historial : 3;
+        // Los .config anteriores no traen nombre ni mensaje inicial: van los de por defecto.
+        lightbotNombre = typeof data.nombre_chatbot === 'string' && data.nombre_chatbot.trim() ? data.nombre_chatbot : CHATBOT_NOMBRE_DEFAULT;
+        lightbotMensajeInicial = typeof data.mensaje_inicial === 'string' && data.mensaje_inicial.trim() ? data.mensaje_inicial : CHATBOT_SALUDO_DEFAULT;
 
         // Guardar params cargados para mostrarlos en pantalla
         recetaCargadaInfo = {
@@ -3229,8 +3255,10 @@
             {:else}
               <div class="chatbot-item">
                 <div class="chatbot-ficha">
+                  <span class="chatbot-ficha-etiqueta">Nombre</span>
+                  <span class="chatbot-ficha-valor chatbot-ficha-base">{lightbotGuardado.nombre}</span>
                   <span class="chatbot-ficha-etiqueta">Base de conocimiento</span>
-                  <span class="chatbot-ficha-valor chatbot-ficha-base">{lightbotGuardado.contexto}</span>
+                  <span class="chatbot-ficha-valor">{lightbotGuardado.contexto}</span>
                   <span class="chatbot-ficha-etiqueta">Modelo LLM</span>
                   <span class="chatbot-ficha-valor">{lightbotGuardado.modelo}</span>
                   <span class="chatbot-ficha-etiqueta">Historial</span>
@@ -3268,12 +3296,18 @@
               </button>
             </div>
             {#if editandoChatbot}
-              <p class="lightbot-desc">Cambia la base de conocimiento, el modelo LLM o el historial del chatbot de este ambiente.</p>
+              <p class="lightbot-desc">Cambia el nombre, la base de conocimiento, el modelo LLM, el historial o el mensaje inicial del chatbot de este ambiente.</p>
             {:else}
               <p class="lightbot-desc">Crea el chatbot de este ambiente con una base de conocimiento que ya exista. Reemplaza al actual.</p>
             {/if}
 
             <div class="crear-contexto-form" style="margin-top: 1rem; flex-direction: column; align-items: stretch; max-width: 480px;">
+              <div class="form-field">
+                <label for="crear-chatbot-nombre">Nombre</label>
+                <input id="crear-chatbot-nombre" type="text" maxlength="60" placeholder={CHATBOT_NOMBRE_DEFAULT} bind:value={lightbotNombre} disabled={chatbotCargando || recetaCargando} class="contexto-input" />
+                <span class="crear-ayuda">Es el título que muestra el widget del chat.</span>
+              </div>
+
               <div class="form-field">
                 <label for="crear-chatbot-base">
                   Base de Conocimiento
@@ -3321,6 +3355,12 @@
                     <option value={n}>{n === 0 ? 'Sin historial' : `${n} turnos`}</option>
                   {/each}
                 </select>
+              </div>
+
+              <div class="form-field">
+                <label for="crear-chatbot-saludo">Mensaje inicial</label>
+                <textarea id="crear-chatbot-saludo" rows="3" maxlength="400" placeholder={CHATBOT_SALUDO_DEFAULT} bind:value={lightbotMensajeInicial} disabled={chatbotCargando || recetaCargando} class="contexto-input" style="resize: vertical; font-family: inherit; line-height: 1.4;"></textarea>
+                <span class="crear-ayuda">Lo primero que dice el chatbot al abrirse.</span>
               </div>
 
               <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">

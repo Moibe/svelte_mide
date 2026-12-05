@@ -43,6 +43,9 @@
     return date.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
   }
 
+  // Nombre del encabezado y primer mensaje: los define el chatbot en Administración; estos son
+  // los de por defecto, para un chatbot que no los trae.
+  let nombreChatbot = $state('Asistente MIDE');
   const MENSAJE_INICIAL = {
     id: 1,
     role: 'bot',
@@ -69,6 +72,11 @@
       contextoSeleccionado = data.contexto ?? '';
       modelo = data.modelo ?? 'mistral';
       maxTurnos = typeof data.historial === 'number' ? data.historial : 5;
+      if (typeof data.nombre === 'string' && data.nombre.trim()) nombreChatbot = data.nombre.trim();
+      // El saludo solo se cambia si la conversación no ha empezado.
+      if (typeof data.mensaje_inicial === 'string' && data.mensaje_inicial.trim() && messages.length === 1 && messages[0].id === MENSAJE_INICIAL.id) {
+        messages = [{ ...MENSAJE_INICIAL, text: data.mensaje_inicial.trim() }];
+      }
       configCargada = true;
       if (!contextoSeleccionado) {
         configError = `La configuración del ambiente "${AMBIENTE_LABEL}" no tiene base de conocimiento.`;
@@ -232,7 +240,7 @@
       <span class="material-symbols-outlined">smart_toy</span>
     </div>
     <div class="embed-header-info">
-      <span class="embed-title">Asistente MIDE</span>
+      <span class="embed-title">{nombreChatbot}</span>
       {#if contextoSeleccionado}
         <span class="embed-context">{contextoSeleccionado}</span>
       {/if}
